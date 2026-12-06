@@ -59,6 +59,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     // Settings added after the first release are stored optionally, so that computers saved
     // before them still decode; each has its default behind it.
     private var retina: Bool?
+    private var largerText: Bool?
     private var secondDisplay: Bool?
     private var passwordStorage: SecretProtection?
 
@@ -79,6 +80,12 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     public var prefersRetina: Bool {
         get { retina ?? true }
         set { retina = newValue }
+    }
+
+    /// Request fewer logical points on this computer's fitted virtual displays.
+    public var prefersLargerText: Bool {
+        get { largerText ?? false }
+        set { largerText = newValue ? true : nil }
     }
 
     /// Fit This Device: a second virtual display from the start of the session, shown on an

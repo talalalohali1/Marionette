@@ -87,7 +87,12 @@ struct SettingsView: View {
 
     private func speedSlider(_ title: LocalizedStringResource, value: Binding<Double>, identifier: String) -> some View {
         VStack(alignment: .leading) {
-            Text(title).accessibilityHidden(true)
+            LabeledContent {
+                Text(value.wrappedValue, format: .percent).monospacedDigit()
+            } label: {
+                Text(title)
+            }
+            .accessibilityHidden(true)
             Slider(value: value, in: SessionPreferences.pointerSpeedRange, step: 0.25) {
                 Text(title)
             } minimumValueLabel: {

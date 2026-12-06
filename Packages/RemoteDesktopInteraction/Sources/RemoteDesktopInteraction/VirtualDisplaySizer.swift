@@ -30,8 +30,10 @@ public struct VirtualDisplaySizer: Sendable, Hashable {
     }
 
     public var limits: DisplayConfigurationLimits
-    /// Ask for Retina (2x) displays where the remote machine makes them (see ``proposal(forPane:deviceScale:limits:prefersRetina:)``).
+    /// Ask for Retina (2x) displays where the remote machine makes them.
     public var prefersRetina = true
+    /// Draw the desktop contents about a quarter larger within the same pane.
+    public var prefersLargerText = false
     /// Seconds the pane must stay the same size before a proposal is made.
     public var debounceInterval: Double
 
@@ -72,10 +74,29 @@ public struct VirtualDisplaySizer: Sendable, Hashable {
     ///
     /// Dimensions are even and never below the minimum for the request's scale.
     public static func proposal(
-        forPane pane: ViewSize, deviceScale: Double, limits: DisplayConfigurationLimits, prefersRetina: Bool = true
+        forPane pane: ViewSize, deviceScale: Double, limits: DisplayConfigurationLimits,
+        prefersRetina: Bool = true, prefersLargerText: Bool = false
     ) -> Proposal? {
         guard limits.maximumVirtualDisplays > 0, !pane.isEmpty, pane.width >= 1, pane.height >= 1 else { return nil }
         let density = deviceScale.isFinite && deviceScale > 0 ? deviceScale : 1
+        let standard = standardProposal(pane: pane, density: density, limits: limits, prefersRetina: prefersRetina)
+        guard prefersLargerText else { return standard }
+
+        // Four fifths of the logical desktop makes the Mac's controls a quarter larger at fit.
+        let multiple = 0.8 / standard.residualZoom
+        let larger = fitted(pane: pane, scale: standard.request.scale, multiple: multiple, limits: limits).proposal
+        var request = larger.request
+        if request.scale == 2 {
+            // A narrow book page can hit the Mac's Retina minimum. A plain display can keep its
+            // shape and show larger controls where the smallest Retina display cannot.
+            let plain = fitted(pane: pane, scale: 1, multiple: multiple, limits: limits)
+            if !plain.isCut, plain.proposal.request.pointSize.width + 2 < request.pointSize.width { request = plain.proposal.request }
+        }
+        let points = request.pointSize
+        return Proposal(request: request, residualZoom: min(pane.width / Double(points.width), pane.height / Double(points.height)))
+    }
+
+    private static func standardProposal(pane: ViewSize, density: Double, limits: DisplayConfigurationLimits, prefersRetina: Bool) -> Proposal {
         // At scale 2 a remote point covers one pane point: `density` device pixels.
         let isDense = density > 1.25
         if isDense, prefersRetina {
@@ -166,7 +187,8 @@ public struct VirtualDisplaySizer: Sendable, Hashable {
     public mutating func poll(at time: Double) -> Proposal? {
         guard let waiting = pending, time >= waiting.time + debounceInterval else { return nil }
         pending = nil
-        guard let proposal = Self.proposal(forPane: waiting.pane, deviceScale: waiting.deviceScale, limits: limits, prefersRetina: prefersRetina),
+        guard let proposal = Self.proposal(forPane: waiting.pane, deviceScale: waiting.deviceScale, limits: limits,
+                                           prefersRetina: prefersRetina, prefersLargerText: prefersLargerText),
               proposal.request != lastProposal?.request
         else { return nil }
         lastProposal = proposal

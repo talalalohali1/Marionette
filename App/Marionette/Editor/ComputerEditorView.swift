@@ -233,6 +233,8 @@ struct ComputerEditorView: View {
                 if displayBinding.wrappedValue == .fitToDevice {
                     Toggle("Retina", isOn: $model.configuration.prefersRetina)
                         .accessibilityIdentifier("retina-display")
+                    Toggle("Larger Text", isOn: $model.configuration.prefersLargerText)
+                        .accessibilityIdentifier("larger-text")
                     Toggle("Secondary Display", isOn: $model.configuration.hasSecondaryDisplay)
                         .accessibilityIdentifier("secondary-display")
                 }

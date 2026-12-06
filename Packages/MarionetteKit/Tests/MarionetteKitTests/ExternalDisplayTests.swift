@@ -335,4 +335,22 @@ import Testing
         #expect(model.selectedDisplay?.scale == 1)
         model.disconnect()
     }
+
+    @Test func aSavedMacKeepsLargerTextOnConnectionAndAfterResizing() async throws {
+        var fixture = try Fixture()
+        let legacy = try JSONEncoder().encode(fixture.computer)
+        #expect(try JSONDecoder().decode(ComputerConfiguration.self, from: legacy).prefersLargerText == false)
+        fixture.computer.display = .fitToDevice
+        fixture.computer.prefersLargerText = true
+        let saved = try JSONEncoder().encode(fixture.computer)
+        fixture.computer = try JSONDecoder().decode(ComputerConfiguration.self, from: saved)
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.stageLayoutChanged(size: CGSize(width: 1200, height: 900), safeArea: .zero, deviceScale: 2)
+        model.start()
+        try await waitUntil { model.phase == .connected }
+        try await waitUntil { model.selectedDisplay?.pixelSize == PixelSize(width: 1920, height: 1440) }
+        model.stageLayoutChanged(size: CGSize(width: 1100, height: 800), safeArea: .zero, deviceScale: 2)
+        try await waitUntil { model.selectedDisplay?.pixelSize == PixelSize(width: 1760, height: 1280) }
+    }
 }

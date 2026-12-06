@@ -11,6 +11,8 @@
 
 Choose **Computer’s Displays** to control the desktop on the Mac’s monitor. For a desktop shaped for the Duo, choose **Fit This Device** and enable **Retina**. Start with one display. **Scale to Fit** brings the whole desktop back after zooming.
 
+When menus are too small in book position, edit the saved Mac, open **Display** and turn on **Larger Text** under **Fit This Device**. On the next High Performance connection, the Mac draws fewer logical points in the same pane. In the app’s **Settings**, **Scrolling Speed** adjusts how far a two-finger swipe moves the document independently of **Trackpad Speed**.
+
 With a vertical hinge, Marionette automatically fits the whole desktop to one page in full screen. The other page holds the Mac keyboard and trackpad. The picture stays in place while you point, drag or type. A desktop with a different aspect ratio has black space around it. Unfold the Duo and the desktop expands across both pages. Opening the keyboard in this position fits the picture above the keys. With a horizontal hinge, the desktop sits above the controls.
 
 Move the pointer with one finger on the trackpad. To scroll a document, place the pointer over its window and swipe with two fingers. To drag a window, place the pointer over its title bar, hold one finger until the long press registers, then move it. Switch to **Direct Input** to touch the picture itself.

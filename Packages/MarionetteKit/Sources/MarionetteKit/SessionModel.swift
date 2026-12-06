@@ -422,7 +422,7 @@ public final class SessionModel: Identifiable {
         requestedDisplay = nil
         requestedHDR = []
         wantsHDRAtConnect = wantsHDR(display: 0)
-        if configuration.display == .fitToDevice, let proposal = virtualDisplayProposal() {
+        if configuration.display == .fitToDevice, let proposal = fittedDisplayProposal(for: stagePane, scale: stagePaneScale) {
             // A Mac keeps the number of displays a session starts with, so a second one is asked
             // for now or not at all.
             var requests = [proposal.request]
@@ -600,6 +600,7 @@ public final class SessionModel: Identifiable {
         if computer.display == .fitToDevice, let limits = capabilities.displayConfiguration.value?.limits, limits.maximumVirtualDisplays > 0 {
             sizer = VirtualDisplaySizer(limits: limits)
             sizer?.prefersRetina = computer.prefersRetina
+            sizer?.prefersLargerText = computer.prefersLargerText
             // Only what was really asked for counts as applied; if the pane was not known in time,
             // or has changed since, this asks now.
             sizer?.markApplied(requestedDisplay)
@@ -1270,8 +1271,9 @@ public final class SessionModel: Identifiable {
         return uiState.viewport.deviceScale
     }
 
-    private func virtualDisplayProposal() -> VirtualDisplaySizer.Proposal? {
-        VirtualDisplaySizer.proposal(forPane: stagePane, deviceScale: stagePaneScale, limits: displayLimits, prefersRetina: computer.prefersRetina)
+    private func fittedDisplayProposal(for pane: ViewSize, scale: Double) -> VirtualDisplaySizer.Proposal? {
+        VirtualDisplaySizer.proposal(forPane: pane, deviceScale: scale, limits: displayLimits,
+                                     prefersRetina: computer.prefersRetina, prefersLargerText: computer.prefersLargerText)
     }
 
     private var displayLimits: DisplayConfigurationLimits {
@@ -1294,7 +1296,7 @@ public final class SessionModel: Identifiable {
     /// shown; otherwise like the first, one display switch away on this device.
     private func secondaryDisplayRequest(matching first: VirtualDisplayRequest) -> VirtualDisplayRequest {
         if let screen = externalScreen,
-           let proposal = VirtualDisplaySizer.proposal(forPane: screen.size, deviceScale: screen.scale, limits: displayLimits, prefersRetina: computer.prefersRetina) {
+           let proposal = fittedDisplayProposal(for: screen.size, scale: screen.scale) {
             return proposal.request
         }
         return first

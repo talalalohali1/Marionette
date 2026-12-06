@@ -39,6 +39,30 @@ private func propose(_ width: Double, _ height: Double, at deviceScale: Double, 
 }
 
 @Suite struct VirtualDisplaySizerTests {
+    @Test func largerTextKeepsTheBookPageShapeAtTheMacsRetinaMinimum() throws {
+        let pane = ViewSize(width: 420, height: 540)
+        let standard = try propose(420, 540, at: 3)
+        let large = try #require(VirtualDisplaySizer.proposal(forPane: pane, deviceScale: 3, limits: macLimits, prefersLargerText: true))
+        #expect(standard.request.scale == 2 && large.request.scale == 1)
+        #expect(large.request.pointSize == size(640, 822))
+        #expect(approximately(large.residualZoom / standard.residualZoom, 1.25, tolerance: 0.01))
+        let points = large.request.pointSize
+        #expect(abs(Double(points.height) - Double(points.width) * pane.height / pane.width) <= 2)
+    }
+
+    @Test func aLargerDesktopKeepsRetinaWhenItFitsAndDebouncesRepeatedLayouts() throws {
+        let pane = ViewSize(width: 950, height: 668)
+        var sizer = VirtualDisplaySizer(limits: macLimits)
+        sizer.prefersLargerText = true
+        sizer.paneChanged(to: pane, deviceScale: 3, at: 0)
+        let result = sizer.poll(at: 1)
+        let large = try #require(result)
+        #expect(large.request.scale == 2 && large.request.pointSize == size(1140, 802))
+        sizer.paneChanged(to: pane, deviceScale: 3, at: 2)
+        let repeated = sizer.poll(at: 3)
+        #expect(repeated == nil)
+    }
+
     @Test func aPhoneHeldUprightGetsAPortraitDisplayOfTwiceItsPoints() throws {
         // Too narrow for a HiDPI display, so: the same pixels at scale 1, shown at half size.
         let proposal = try propose(402, 874, at: 3)
@@ -161,13 +185,13 @@ private func propose(_ width: Double, _ height: Double, at deviceScale: Double, 
         #expect(VirtualDisplaySizer.proposal(forPane: ViewSize(width: 800, height: 600), deviceScale: 2, limits: fixed) == nil)
     }
 
-    @Test func everyProposalRespectsTheLimits() {
+    @Test(arguments: [false, true]) func everyProposalRespectsTheLimits(largerText: Bool) {
         var generator = SplitMix64(seed: 11)
         for _ in 0..<2000 {
             let pane = ViewSize(width: Double.random(in: 1...3000, using: &generator), height: Double.random(in: 1...3000, using: &generator))
             let deviceScale = [1.0, 2.0, 3.0].randomElement(using: &generator)!
             for limits in [simulatedLimits, macLimits, roomyLimits] {
-                guard let proposal = VirtualDisplaySizer.proposal(forPane: pane, deviceScale: deviceScale, limits: limits) else {
+                guard let proposal = VirtualDisplaySizer.proposal(forPane: pane, deviceScale: deviceScale, limits: limits, prefersLargerText: largerText) else {
                     Issue.record("no proposal for \(pane)")
                     continue
                 }
