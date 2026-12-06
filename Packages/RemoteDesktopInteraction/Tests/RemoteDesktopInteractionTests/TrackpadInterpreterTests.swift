@@ -17,11 +17,11 @@ private func plain() -> GestureConfiguration {
         #expect(rig.down(300, 250, at: 0).isEmpty)       // where the finger lands is irrelevant
         #expect(rig.move(303, 250, at: 0.05).isEmpty)    // inside the move slop
         let first = rig.move(310, 250, at: 0.1)
-        // 7 points since the previous sample, shown at 0.5 points per pixel: 14 pixels.
-        #expect(first == [.pointerMoved, .input(.pointer(pointer(414, 300)))])
-        #expect(rig.move(310, 240, at: 0.2).pointers == [pointer(414, 280)])
+        // All 10 points since touch-down, shown at 0.5 points per pixel.
+        #expect(first == [.pointerMoved, .input(.pointer(pointer(420, 300)))])
+        #expect(rig.move(310, 240, at: 0.2).pointers == [pointer(420, 280)])
         #expect(rig.up(310, 240, at: 0.6).isEmpty)
-        #expect(rig.context.pointer == PixelPoint(x: 414, y: 280))
+        #expect(rig.context.pointer == PixelPoint(x: 420, y: 280))
         #expect(rig.log.pointers.allSatisfy { $0.buttons.isEmpty && $0.layoutGeneration == 7 })
         #expect(rig.interpreter.isIdle)
     }
@@ -111,6 +111,36 @@ private func plain() -> GestureConfiguration {
         rig.up(150, 100, at: 0.2)
         #expect(rig.log.isEmpty)
         #expect(rig.context.pointer == PixelPoint(x: 400, y: 300))
+    }
+
+    @Test func pointingAndDraggingToBothEdgesKeepsTheWholeBookPageInPlace() {
+        let size = PixelSize(width: 1400, height: 2000)
+        var viewport = ViewportModel(viewSize: ViewSize(width: 880, height: 620), contentSize: size, deviceScale: 2, mode: .actualSize)
+        viewport.setFitLocked(true)
+        viewport.viewSize = ViewSize(width: 434, height: 620)
+        let page = ViewRect(x: 0, y: 0, width: 434, height: 620)
+        let target = PointerTarget(display: testDisplay, pixelSize: size, layoutGeneration: 1)
+        let context = InteractionContext(viewport: viewport, target: target, pointer: PixelPoint(x: 700, y: 1000))
+        var rig = Rig(TrackpadInterpreter(configuration: plain(), zoomAnchor: .pointer), context)
+
+        rig.down(150, 100, at: 0)
+        rig.move(150, 590, at: 0.1)
+        #expect(rig.context.pointer.y == 1999)
+        #expect(rig.context.viewport.contentFrame == page)
+        rig.move(150, -410, at: 0.2)
+        #expect(rig.context.pointer.y == 0)
+        #expect(rig.context.viewport.contentFrame == page)
+        rig.up(150, -410, at: 0.3)
+
+        rig.down(150, 100, at: 1)
+        rig.advance(to: 1.5)
+        rig.move(150, 800, at: 1.6)
+        #expect(rig.context.buttons.contains(.primary))
+        #expect(rig.context.pointer.y == 1999)
+        rig.up(150, 800, at: 1.7)
+        #expect(rig.context.buttons.isEmpty)
+        #expect(!rig.log.changesViewport)
+        #expect(rig.context.viewport.contentFrame == page)
     }
 }
 
@@ -248,10 +278,10 @@ private func plain() -> GestureConfiguration {
         rig.advance(to: 0.5)
         #expect(rig.move(102, 100, at: 0.6).isEmpty)
         let start = rig.move(112, 100, at: 0.7)
-        #expect(start.pointers == [pointer(400, 300, .primary), pointer(420, 300, .primary)])
+        #expect(start.pointers == [pointer(400, 300, .primary), pointer(424, 300, .primary)])
         #expect(start.feedback == [.dragBegan])
         rig.move(112, 110, at: 0.8)
-        #expect(rig.up(112, 110, at: 0.9).pointers == [pointer(420, 320)])
+        #expect(rig.up(112, 110, at: 0.9).pointers == [pointer(424, 320)])
         #expect(rig.context.buttons.isEmpty)
     }
 

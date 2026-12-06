@@ -119,8 +119,8 @@ private func twoUp<I: GestureInterpreter>(
         #expect(first.display == testDisplay && first.layoutGeneration == 7)
         #expect(first.position == PixelPoint(x: 240, y: 200))
         #expect(first.isPrecise)
-        // 7 view points since the previous sample, at 2 remote pixels per point.
-        #expect(first.deltaX == 0 && first.deltaY == 14)
+        // All 12 points since the fingers landed, at 2 remote pixels per point.
+        #expect(first.deltaX == 0 && first.deltaY == 24)
 
         let changed = twoMove(&rig, dx: -4, dy: 22, at: 0.048).scrolls
         #expect(changed.count == 1)
@@ -194,6 +194,19 @@ private func twoUp<I: GestureInterpreter>(
         #expect(rig.context.pointer == PixelPoint(x: 400, y: 300))
     }
 
+    @Test func aBookPageSendsTwoFingerScrollingToTheMac() {
+        var rig = Rig(TrackpadInterpreter(), zoomedContext())
+        rig.context.viewport.setFitLocked(true)
+        let frame = rig.context.viewport.contentFrame
+        twoDown(&rig, at: 0)
+        twoMove(&rig, dy: 20, at: 0.02)
+        twoUp(&rig, dy: 20, at: 0.4)
+        #expect(rig.log.scrolls.map(\.phase) == [.began, .ended])
+        #expect(rig.log.scrolls.first?.position == rig.context.pointer)
+        #expect(rig.context.viewport.contentFrame == frame)
+        #expect(!rig.log.changesViewport)
+    }
+
     @Test func heldModifiersRideAlong() {
         var rig = Rig(TouchInterpreter())
         rig.context.modifiers = [.leftCommand, .leftShift]
@@ -257,6 +270,18 @@ private func twoUp<I: GestureInterpreter>(
 }
 
 @Suite struct TwoFingerZoomTests {
+    @Test func aPinchHasTheSameScaleWhenItStartsWithSmallMovements() {
+        var continuous = Rig(TouchInterpreter())
+        var single = Rig(TouchInterpreter())
+        twoDown(&continuous, at: 0)
+        twoDown(&single, at: 0)
+        for spacing in 41...60 {
+            twoMove(&continuous, spacing: Double(spacing), at: Double(spacing - 40) / 120)
+        }
+        twoMove(&single, spacing: 60, at: 20.0 / 120)
+        #expect(approximately(continuous.context.viewport.scale, single.context.viewport.scale))
+    }
+
     @Test func latchesAfterTheSpacingChangesAndZoomsAroundTheFingers() {
         var rig = Rig(TouchInterpreter())
         rig.send([sample(0, .began, 150, 150, 0), sample(1, .began, 250, 150, 0)])
@@ -267,12 +292,12 @@ private func twoUp<I: GestureInterpreter>(
         let effects = rig.send([sample(0, .moved, 130, 150, 0.02), sample(1, .moved, 270, 150, 0.02)])
         #expect(effects == [.viewportChanged])
         #expect(rig.context.viewport.mode == .free)
-        #expect(approximately(rig.context.viewport.scale, 0.5 * 140 / 110))
+        #expect(approximately(rig.context.viewport.scale, 0.5 * 140 / 100))
         let after = rig.context.viewport.remotePoint(for: ViewPoint(x: 200, y: 150))
         #expect(approximately(after.x, under.x) && approximately(after.y, under.y))
 
         rig.send([sample(0, .moved, 100, 150, 0.03), sample(1, .moved, 300, 150, 0.03)])
-        #expect(approximately(rig.context.viewport.scale, 0.5 * 200 / 110))
+        #expect(approximately(rig.context.viewport.scale, 0.5 * 200 / 100))
         rig.send([sample(0, .ended, 100, 150, 0.1), sample(1, .ended, 300, 150, 0.1)])
         #expect(rig.log.inputs.isEmpty)
         #expect(rig.context.viewport.mode == .free)

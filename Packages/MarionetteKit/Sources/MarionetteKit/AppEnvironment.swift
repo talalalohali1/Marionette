@@ -12,8 +12,10 @@ import SwiftData
 public enum FoldOverride: String, Sendable, Hashable {
     /// Laptop pose: remote display above the fold, input deck below.
     case docked
-    /// Book pose, partly open: the fold runs vertically and the deck stays overlaid.
+    /// Book pose with the desktop and input deck on opposite sides of a vertical fold.
     case book
+    /// The inner display with its fold inactive.
+    case fullyOpen
 }
 
 /// What the launch arguments ask for.
@@ -22,7 +24,7 @@ public struct LaunchOptions: Sendable, Hashable {
     public var scenarioName: String?
     /// `-MarionetteUITestMode`: no animations, fixed clock, seeded in-memory store, silent audio.
     public var isUITestMode = false
-    /// `-MarionetteFoldOverride docked|book`.
+    /// `-MarionetteFoldOverride docked|book|fullyOpen`.
     public var foldOverride: FoldOverride?
     /// `-MarionetteAutoConnect`: open a session with the first computer at launch (screenshots).
     public var autoConnect = false

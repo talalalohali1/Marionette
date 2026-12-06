@@ -24,31 +24,18 @@ struct RemoteDisplayStage: View {
         var scale: CGFloat
     }
 
-    /// Folded like a laptop the stage has the pane above the fold and nothing under it: below are
-    /// the fold and the other pane, where a system keyboard comes up with its edge against this
-    /// pane's. Running under that keyboard, or counting it as this view's own margin, would size the
-    /// stage, and with it the remote display, for both panes (iOS 27.1, iPhone Duo).
-    private var isDocked: Bool { fold.pose == .docked }
-    private var ignoredRegions: SafeAreaRegions { isDocked ? .container : .all }
-    private var ignoredEdges: Edge.Set { isDocked ? [.top, .horizontal] : .all }
-
-    private func stageInsets(_ proxy: GeometryProxy) -> EdgeInsets {
-        var insets = proxy.safeAreaInsets
-        if isDocked { insets.bottom = 0 }
-        return insets
+    private var ignoredRegions: SafeAreaRegions { fold.separatesPanes ? .container : .all }
+    private var ignoredEdges: Edge.Set {
+        switch fold.pose {
+        case .docked: [.top, .horizontal]
+        case .book: [.vertical, .leading]
+        case .standard, .fullyOpen: .all
+        }
     }
 
     var body: some View {
         GeometryReader { proxy in
-            let insets = stageInsets(proxy)
-            let metrics = Metrics(
-                size: CGSize(
-                    width: proxy.size.width + insets.leading + insets.trailing,
-                    height: proxy.size.height + insets.top + insets.bottom
-                ),
-                insets: ViewInsets(insets, layoutDirection: layoutDirection),
-                scale: displayScale
-            )
+            let insets = fold.stageInsets(proxy.safeAreaInsets)
             ZStack {
                 ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
                 if session.externalDisplayMode == .externalOnly {
@@ -60,12 +47,21 @@ struct RemoteDisplayStage: View {
                     session: session,
                     surface: .stage,
                     takesKeyboard: session.phase == .connected && session.prompts.pending == nil && !session.uiState.isPasswordEntryPresented,
-                    showsKeyboard: session.uiState.isKeyboardRequested,
+                    showsKeyboard: !fold.separatesPanes && session.uiState.isKeyboardRequested,
                     accessibilityLabel: String(localized: "Remote Display, \(session.selectedDisplay?.name ?? session.title)"),
                     reportsDiagnostics: launchOptions.reportsDiagnostics
                 )
                 // In the picture's coordinates, like the two above, so the remote pointer can reach it.
                 RemoteDragWell(session: session, surface: .device)
+            }
+            // Measure the same edge-to-edge surface that draws the picture and receives touches.
+            .background {
+                GeometryReader { surface in
+                    let metrics = Metrics(size: surface.size, insets: ViewInsets(insets, layoutDirection: layoutDirection), scale: displayScale)
+                    Color.clear.onChange(of: metrics, initial: true) { _, new in
+                        session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
+                    }
+                }
             }
             .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             // Out of full screen the picture keeps running under the bars, as in full screen; a
@@ -103,12 +99,9 @@ struct RemoteDisplayStage: View {
                 }
                 .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             }
-            .onChange(of: metrics, initial: true) { _, new in
-                session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
-            }
         }
         // The keyboard must not resize the stage; the viewport model slides the desktop instead.
-        .ignoresSafeArea(isDocked ? [] : .keyboard)
+        .ignoresSafeArea(.keyboard)
         .background { Color.black.ignoresSafeArea() }
         .overlay { StageStatus(session: session) }
         .overlay(alignment: .top) {
@@ -234,10 +227,12 @@ struct StagePaneProbe: ViewModifier {
         content.background {
             ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
             GeometryReader { proxy in
-                let insets = proxy.safeAreaInsets
+                let fold = launchOptions.foldOverride.map { FoldContext.simulated($0, in: proxy.size) } ?? FoldContext.resolve(proxy)
+                let pane = fold.panes(in: proxy.size, direction: layoutDirection).stage
+                let insets = fold.stageInsets(proxy.safeAreaInsets)
                 let size = CGSize(
-                    width: proxy.size.width + insets.leading + insets.trailing,
-                    height: proxy.size.height + insets.top + insets.bottom
+                    width: pane.width + insets.leading + insets.trailing,
+                    height: pane.height + insets.top + insets.bottom
                 )
                 Color.clear
                     .onChange(of: size, initial: true) { _, new in
@@ -262,10 +257,11 @@ private struct StageStatus: View {
                 .tint(.white)
                 .accessibilityLabel("Waiting for the first picture")
         case .connected where session.isDisplayReconfiguring:
-            // A resize is in flight. The last frame stays up, slightly dimmed, until the new size
-            // arrives; blanking would make every rotation flash.
+            // Keep the last picture at the same brightness as the Duo changes shape.
             ZStack {
-                Color.black.opacity(0.25).ignoresSafeArea()
+                if !session.uiState.foldPose.fitsDesktopToPane {
+                    Color.black.opacity(0.25).ignoresSafeArea()
+                }
                 ProgressView()
                     .controlSize(.regular)
                     .tint(.white)

@@ -8,20 +8,20 @@ import MarionetteKit
 
 /// The lower pane of a session: a trackpad, with or without the Mac keyboard on it.
 ///
-/// Folded like a laptop, the deck always fills the pane below the fold. Otherwise it is a panel over
+/// With an active fold, the deck fills its own pane. Otherwise it is a panel over
 /// the bottom of the remote display, shown when the keyboard control chose the trackpad or the Mac
 /// keyboard. The deck stays in the view tree; only what it draws changes.
 struct InputDeck: View {
     let session: SessionModel
     @Environment(\.foldContext) private var fold
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The deck takes no touches for a moment after it appears or goes between the keys and the
+    /// An overlay takes no touches for a moment after it appears or goes between the keys and the
     /// trackpad. A second quick tap on the control that did it (the keyboard control, which moves up
     /// to make room, or the trackpad's button) would otherwise land on the trackpad or a key that
     /// has just arrived under the finger, and reach the Mac.
     @State private var isSettled = true
 
-    private var isDocked: Bool { fold.pose == .docked }
+    private var isDocked: Bool { fold.separatesPanes }
 
     var body: some View {
         let surface = isDocked ? session.uiState.deckSurface : session.shownDeckSurface
@@ -50,9 +50,9 @@ struct InputDeck: View {
             }
         }
         // With nothing to draw, the deck must not take touches meant for the remote display.
-        .allowsHitTesting((isDocked || surface != nil) && isSettled)
+        .allowsHitTesting(isDocked || (surface != nil && isSettled))
         .task(id: surface) {
-            guard isDocked || surface != nil else {
+            guard !isDocked, surface != nil else {
                 isSettled = true
                 return
             }

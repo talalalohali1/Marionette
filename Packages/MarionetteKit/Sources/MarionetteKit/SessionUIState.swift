@@ -233,6 +233,13 @@ public struct SessionPreferences: Sendable, Hashable {
     }
 }
 
+public enum SessionFoldPose: Sendable, Hashable {
+    case standard, fullyOpen, book, docked
+
+    public var fitsDesktopToPane: Bool { self == .fullyOpen || self == .book }
+    public var separatesPanes: Bool { self == .book || self == .docked }
+}
+
 /// Everything about how a session is being looked at and controlled, as opposed to what the session
 /// is. It lives in the model, not in view state, so folding the device, moving to another window or
 /// re-creating a view loses nothing. Each property is observed on its own: a pinch updates
@@ -256,9 +263,9 @@ public final class SessionUIState {
     public internal(set) var inputMode: InputMode
     /// What the keyboard control last chose for the bottom of the screen.
     public internal(set) var inputPanel: InputPanel
-    /// True while the layout has given the deck a pane of its own (a device folded like a laptop).
-    /// Reported by the view layer; it is a fact about the device's pose, not a user choice.
-    public internal(set) var isDeckDocked = false
+    public internal(set) var foldPose: SessionFoldPose = .standard
+    /// Both divided poses give the deck its own pane.
+    public var isDeckDocked: Bool { foldPose.separatesPanes }
     /// How far the trackpad beside the Mac keyboard has grown over the keys, from 0 to 1: it rises
     /// as a finger on it nears the keys, is 1 from when the finger reaches them, and falls back to 0
     /// when the last finger lifts.
@@ -272,7 +279,7 @@ public final class SessionUIState {
     /// full screen, at the window's size; that is not the user's choice and is not kept.
     public internal(set) var isWindowed = false
     /// Whether the remote display fills its window now, with no title bar.
-    public var showsFullScreen: Bool { isWindowed || isFullScreen }
+    public var showsFullScreen: Bool { isWindowed || isFullScreen || foldPose.fitsDesktopToPane }
     /// The control strip is folded into its handle.
     public internal(set) var areControlsCollapsed: Bool
     /// The handle of a collapsed control strip is showing. It goes away by itself after a while and

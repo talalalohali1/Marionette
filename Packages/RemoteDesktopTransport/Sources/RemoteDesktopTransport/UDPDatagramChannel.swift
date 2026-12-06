@@ -43,10 +43,20 @@ public final class UDPDatagramChannel: DatagramChannel {
 
     /// Opens a socket to `host`, bound and connected as `options` ask.
     public static func open(host: String, options: DatagramOptions) throws -> UDPDatagramChannel {
+        try open(host: host, isResolvedPeer: false, options: options)
+    }
+
+    static func open(host: String, isResolvedPeer: Bool, options: DatagramOptions) throws -> UDPDatagramChannel {
         var hints = addrinfo()
         hints.ai_socktype = SOCK_DGRAM
         hints.ai_protocol = IPPROTO_UDP
         hints.ai_flags = AI_NUMERICSERV
+        // TCP already chose a numeric address, including the scope for link-local IPv6. An
+        // unconstrained lookup on cellular can translate that IPv4 peer to a different IPv6 peer.
+        if isResolvedPeer {
+            hints.ai_flags |= AI_NUMERICHOST
+            hints.ai_family = host.contains(":") ? AF_INET6 : AF_INET
+        }
         var results: UnsafeMutablePointer<addrinfo>?
         let lookup = getaddrinfo(host, String(options.remotePort), &hints, &results)
         guard lookup == 0, let first = results else {

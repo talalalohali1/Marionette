@@ -70,6 +70,7 @@ On the Mac you connect to, turn on **Screen Sharing** (System Settings › Gener
 
 ## Documentation
 
+- [Control and wake a Mac from iPhone over cellular](Docs/iphone-cellular.md)
 - [Architecture](Docs/architecture.md): the layers, the packages and the decisions behind them.
 - [Testing](Docs/testing.md): unit, UI, screenshot and live tests, `marionettectl`, continuous
   integration and releases.

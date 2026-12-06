@@ -97,9 +97,9 @@ struct MarionetteCommands: Commands {
             Group {
             // Toggles with one fixed title each: a checkmark says the state, and a menu this narrow
             // keeps every title on one line.
-            Toggle("Full Screen", isOn: Binding(get: { session?.uiState.isFullScreen == true }, set: { session?.setFullScreen($0) }))
+            Toggle("Full Screen", isOn: Binding(get: { session?.uiState.showsFullScreen == true }, set: { session?.setFullScreen($0) }))
                 .keyboardShortcut(KeyEquivalent(AppShortcut.fullScreen), modifiers: AppShortcut.modifiers)
-                .disabled(session == nil || session?.uiState.isWindowed == true)
+                .disabled(session == nil || session?.uiState.isWindowed == true || session?.uiState.foldPose.fitsDesktopToPane == true)
             Toggle("Show Controls", isOn: Binding(get: { session?.uiState.areControlsCollapsed == false }, set: { session?.setControlsCollapsed(!$0) }))
                 .keyboardShortcut(KeyEquivalent(AppShortcut.controls), modifiers: AppShortcut.modifiers)
             Divider()
@@ -131,7 +131,7 @@ struct MarionetteCommands: Commands {
             Button("Scale to Fit") { session?.setScaleToFit(true) }
                 .disabled(session == nil || session?.uiState.zoomMode == .fit)
             Button("Actual Size") { session?.setZoomMode(.actualSize) }
-                .disabled(session == nil)
+                .disabled(session == nil || session?.uiState.foldPose.fitsDesktopToPane == true)
             Divider()
             if let session, session.layout.displays.count > 1 {
                 Menu("Display") {

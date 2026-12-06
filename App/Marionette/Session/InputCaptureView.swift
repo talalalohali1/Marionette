@@ -51,10 +51,7 @@ struct InputCapture: UIViewRepresentable {
         // keyboard-tracking layout at once, which re-renders SwiftUI from within this update. On
         // iOS 27.1 (iPhone Duo) that re-entry traps the view graph in a cycle and the app freezes
         // when the keyboard is hidden.
-        let wanted = takesKeyboard, visible = showsKeyboard
-        DispatchQueue.main.async { [weak view] in
-            view?.setKeyboard(wanted: wanted, visible: visible)
-        }
+        view.requestKeyboard(wanted: takesKeyboard, visible: showsKeyboard)
     }
 
     static func dismantleUIView(_ view: InputCaptureView, coordinator: ()) {
@@ -291,8 +288,16 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     @objc private func pinched(_ recognizer: UIPinchGestureRecognizer) {
-        guard recognizer.state == .changed else { return }
-        session?.pointerMagnified(by: recognizer.scale, at: ViewPoint(recognizer.location(in: self)))
+        let location = ViewPoint(recognizer.location(in: self))
+        switch recognizer.state {
+        case .began, .changed:
+            session?.pointerMagnified(by: recognizer.scale, at: location)
+        case .ended:
+            session?.pointerMagnified(by: recognizer.scale, at: location, finished: true)
+        case .cancelled:
+            session?.pointerMagnified(by: 1, at: location, finished: true)
+        default: return
+        }
         recognizer.scale = 1
     }
 
@@ -395,13 +400,30 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     // MARK: Software keyboard
 
-    func setKeyboard(wanted: Bool, visible: Bool) {
-        wantsKeyboardFocus = wanted
-        if showsSoftwareKeyboard != visible {
-            showsSoftwareKeyboard = visible
-            if isFirstResponder { reloadInputViews() }
+    private var pendingKeyboard: (wanted: Bool, visible: Bool)?
+
+    func requestKeyboard(wanted: Bool, visible: Bool) {
+        guard surface == .stage else { return }
+        // SwiftUI can deliver both poses before UIKit gets its next turn. Apply only the last
+        // request so an obsolete keyboard never appears over the new pane.
+        if pendingKeyboard != nil {
+            pendingKeyboard = (wanted, visible)
+            return
         }
-        updateFirstResponder()
+        guard wanted != wantsKeyboardFocus || visible != showsSoftwareKeyboard ||
+                (window != nil && isFirstResponder != wanted) else { return }
+        pendingKeyboard = (wanted, visible)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let request = self.pendingKeyboard else { return }
+            self.pendingKeyboard = nil
+            guard self.session != nil else { return }
+            self.wantsKeyboardFocus = request.wanted
+            if self.showsSoftwareKeyboard != request.visible {
+                self.showsSoftwareKeyboard = request.visible
+                if self.isFirstResponder && request.wanted { self.reloadInputViews() }
+            }
+            self.updateFirstResponder()
+        }
     }
 
     private func updateFirstResponder() {

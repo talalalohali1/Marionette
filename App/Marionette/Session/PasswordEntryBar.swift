@@ -22,14 +22,12 @@ struct PasswordEntryBar: View {
     @State private var password = ""
     @FocusState private var isFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.foldContext) private var fold
 
-    /// Clear of the system's bars and of the fold, as ``ControlStrip`` keeps.
+    /// Clear of the system's bars, as ``ControlStrip`` keeps.
     private func sidePadding(_ side: HorizontalEdge) -> CGFloat {
         var inset = side == .leading ? leadingInset : trailingInset
         if side == barEdge, session.uiState.showsFullScreen { inset = 0 }
-        guard side == .leading, fold.pose == .book, let division = fold.division else { return 12 + inset }
-        return max(12 + inset, division.maxX + 8)
+        return 12 + inset
     }
 
     var body: some View {

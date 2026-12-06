@@ -42,7 +42,7 @@ public struct DirectTransportProvider: TransportProvider {
         let stream = try await TCPByteStream.connect(to: Endpoint(host: peer.host, port: port), timeout: connectTimeout)
         route.state.withLock { state in
             state.usesProxy = stream.usesProxy
-            if let reached = stream.connectedPeer { state.connectedPeer = reached }
+            state.connectedPeer = stream.connectedPeer
         }
         return stream
     }
@@ -52,7 +52,10 @@ public struct DirectTransportProvider: TransportProvider {
     /// IPv6 link-local, UDP over IPv4, say), and the Mac sends its media to the address its TCP
     /// peer is at, so nothing would arrive.
     public func openDatagramChannel(_ options: DatagramOptions) async throws -> any DatagramChannel {
-        let host = route.state.withLock { $0.usesProxy ? nil : $0.connectedPeer?.host } ?? peer.host
-        return try UDPDatagramChannel.open(host: host, options: options)
+        let reached = route.state.withLock { $0.usesProxy ? nil : $0.connectedPeer }
+        if let reached {
+            return try UDPDatagramChannel.open(host: reached.host, isResolvedPeer: true, options: options)
+        }
+        return try UDPDatagramChannel.open(host: peer.host, options: options)
     }
 }

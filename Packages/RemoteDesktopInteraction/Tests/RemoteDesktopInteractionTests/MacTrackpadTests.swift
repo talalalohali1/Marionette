@@ -24,6 +24,16 @@ private extension [InteractionEffect] {
 }
 
 @Suite struct MacTrackpadTests {
+    @Test func aThreeFingerSwipeUsesAllTheFingersInOneEvent() {
+        // The first finger crosses the threshold to the right before the other two report moving down.
+        var rig = Rig(macTrackpad())
+        for id in 0...2 { rig.down(id, Double(id * 40 + 100), 100, at: 0) }
+        rig.send((0...2).map { sample($0, .moved, Double($0 * 40 + 130), 100, 0.1) })
+        rig.send([sample(0, .moved, 151, 100, 0.2), sample(1, .moved, 166, 195, 0.2),
+                  sample(2, .moved, 206, 195, 0.2)])
+        #expect(rig.log.keys.map(\.key) == [.leftControl, .downArrow, .downArrow, .leftControl])
+    }
+
     @Test func aPinchIsAMagnifyGestureNotAZoomOfTheView() {
         var rig = Rig(macTrackpad())
         let before = rig.context.viewport

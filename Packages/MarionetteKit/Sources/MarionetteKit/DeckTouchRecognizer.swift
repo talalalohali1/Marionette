@@ -219,7 +219,12 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     }
 
     private func key(at point: ViewPoint) -> MacKeyboardLayout.Key? {
-        keyFrames.first { $0.frame.contains(point) }?.key
+        if let hit = keyFrames.first(where: { $0.frame.contains(point) }) { return hit.key }
+        // The near half of a gap belongs to its character key. The dividing line stays neutral,
+        // and a miss beside a modifier or editing key cannot send a command.
+        return keyFrames.first {
+            $0.key.role == .character && distance(from: point, to: $0.frame) < DeckLayout.keySpacing / 2
+        }?.key
     }
 
     fileprivate static func isModifier(_ key: MacKeyboardLayout.Key) -> Bool {

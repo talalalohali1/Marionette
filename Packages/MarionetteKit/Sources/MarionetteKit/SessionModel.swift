@@ -146,7 +146,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     @ObservationIgnored private var sessionTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
-    @ObservationIgnored private var timerTask: Task<Void, Never>?
+    private let gestureTimer = GestureTimer()
     @ObservationIgnored private var sizerTask: Task<Void, Never>?
     /// The latest display request on its way; the next waits for it.
     @ObservationIgnored private var displayRequestTask: Task<Void, Never>?
@@ -721,8 +721,7 @@ public final class SessionModel: Identifiable {
         displayRequestTask?.cancel()
         displayRequestTask = nil
         displayOnItsWay = nil
-        timerTask?.cancel()
-        timerTask = nil
+        gestureTimer.cancel()
         audio.stop()
         files.sessionInterrupted()
         clipboard.disconnected()
@@ -732,7 +731,7 @@ public final class SessionModel: Identifiable {
         externalRenderer.stop()
         externalShownDisplay = nil
         session = nil
-        uiState.isPasswordEntryPresented = false
+        setPasswordEntryPresented(false)
     }
 
     /// Hands back the tunnel's SSH connection, if any, so it can be closed after the session.
@@ -1024,6 +1023,7 @@ public final class SessionModel: Identifiable {
     }
 
     public func setZoomMode(_ mode: ViewportModel.ZoomMode) {
+        guard !uiState.foldPose.fitsDesktopToPane else { return }
         uiState.viewport.setMode(mode)
         pushGeometry()
         savePreferences()
@@ -1084,10 +1084,19 @@ public final class SessionModel: Identifiable {
     /// The layout docked the deck beside the remote display (a device folded like a laptop), or
     /// stopped doing so. Docked, the control strip steps aside; it comes back the way it was.
     public func setDeckDocked(_ docked: Bool) {
-        guard docked != uiState.isDeckDocked else { return }
+        setFoldPose(docked ? .docked : .standard)
+    }
+
+    public func setFoldPose(_ pose: SessionFoldPose) {
+        guard pose != uiState.foldPose else { return }
+        let wasDocked = uiState.isDeckDocked
         cancelGestures()
-        uiState.isDeckDocked = docked
-        if docked {
+        uiState.foldPose = pose
+        uiState.viewport.setFitLocked(pose.fitsDesktopToPane)
+        pushGeometry()
+        guard wasDocked != uiState.isDeckDocked else { return }
+        if uiState.isDeckDocked {
+            keyboardOverlap = 0
             setDeckOverlap(0)
             controlsCollapsedBeforeDocking = uiState.areControlsCollapsed
             collapseControls(true)
@@ -1113,7 +1122,7 @@ public final class SessionModel: Identifiable {
     public func setFullScreen(_ fullScreen: Bool) {
         // In a window the session is always full screen; there is nothing to enter or leave, and
         // the choice kept for sessions that have the whole screen stays as it is.
-        guard !uiState.isWindowed, fullScreen != uiState.isFullScreen else { return }
+        guard !uiState.isWindowed, !uiState.foldPose.fitsDesktopToPane, fullScreen != uiState.isFullScreen else { return }
         // The picture keeps its size: only the bars and the home indicator come and go over it.
         uiState.isFullScreen = fullScreen
         savePreferences()
@@ -1170,6 +1179,7 @@ public final class SessionModel: Identifiable {
         guard presented != uiState.isPasswordEntryPresented, acceptsInput || !presented else { return }
         if presented { releaseAllInput() }
         uiState.isPasswordEntryPresented = presented
+        if !presented, uiState.isDeckDocked { setKeyboardOverlap(0) }
         if uiState.deckSurface == nil { setDeckOverlap(0) }
     }
 
@@ -1177,7 +1187,7 @@ public final class SessionModel: Identifiable {
     public func submitPasswordEntry(_ password: String) {
         guard uiState.isPasswordEntryPresented else { return }
         typePassword(password)
-        uiState.isPasswordEntryPresented = false
+        setPasswordEntryPresented(false)
     }
 
     public func setAccessoryPage(_ page: AccessoryPage) {
@@ -1187,6 +1197,9 @@ public final class SessionModel: Identifiable {
 
     /// The stage view's geometry, in its own coordinate space.
     public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, deviceScale: Double) {
+        // A window can briefly offer an empty pane as it rotates. Keep the current picture
+        // until there is a drawable pane to replace it.
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         var viewport = uiState.viewport
         stageSafeArea = safeArea
         viewport.viewSize = ViewSize(width: size.width, height: size.height)
@@ -1205,13 +1218,15 @@ public final class SessionModel: Identifiable {
 
     /// How far the software keyboard reaches up into the stage view.
     public func setKeyboardOverlap(_ height: Double) {
-        keyboardOverlap = max(0, height)
+        // A late keyboard frame from the previous pose does not cover the dedicated desktop
+        // pane. The password field can still bring a real system keyboard over that pane.
+        keyboardOverlap = uiState.isDeckDocked && !uiState.isPasswordEntryPresented ? 0 : max(0, height)
         updateObstruction()
     }
 
     /// How far the opened input deck reaches up into the stage view (zero when docked beside it).
     public func setDeckOverlap(_ height: Double) {
-        deckOverlap = max(0, height)
+        deckOverlap = uiState.isDeckDocked ? 0 : max(0, height)
         updateObstruction()
     }
 
@@ -1727,6 +1742,9 @@ public final class SessionModel: Identifiable {
         if broughtBack || context.pointer != startPointer, context.pointer != uiState.pointer {
             uiState.pointer = context.pointer
         }
+        // Give a moving local cursor to Metal before sending the input to the Mac.
+        let moved = effects.contains(.pointerMoved)
+        if moved { showLocalPointer() }
         var pressed = hadButtons
         for effect in effects {
             switch effect {
@@ -1735,12 +1753,12 @@ public final class SessionModel: Identifiable {
                 deliver(event)
             case .viewportChanged:
                 if onMonitor == nil { pushGeometry() }
-            case .pointerMoved: showLocalPointer()
+            case .pointerMoved: break
             case .feedback(let feedback): onFeedback?(feedback)
             case .pointerPushedPastEdge(let position): pointerPushedPastEdge(to: position)
             }
         }
-        if hadButtons || !effects.isEmpty { showLocalPointer() }
+        if !moved, hadButtons || !effects.isEmpty { showLocalPointer() }
         if pressed, heldButtons.isEmpty, pointerInterpreter.heldButtons.isEmpty { consumeOneShotModifiers() }
     }
 
@@ -1781,6 +1799,8 @@ public final class SessionModel: Identifiable {
         } else if destination.id == selectedDisplay?.id {
             uiState.pointerDisplay = nil
         } else {
+            // A fixed Duo page keeps showing the selected display when the pointer reaches an edge.
+            guard !uiState.foldPose.fitsDesktopToPane else { return }
             // A free zoom belongs to the display it was made on.
             show(display: destination.id, zoom: uiState.viewport.mode == .actualSize ? .actualSize : .fit)
         }
@@ -1810,8 +1830,8 @@ public final class SessionModel: Identifiable {
     }
 
     /// A trackpad pinch: zooms the view, sends nothing.
-    public func pointerMagnified(by factor: Double, at location: ViewPoint) {
-        interact(relative: false) { pointerInterpreter.magnify(by: factor, at: location, context: &$0) }
+    public func pointerMagnified(by factor: Double, at location: ViewPoint, finished: Bool = false) {
+        interact(relative: false) { pointerInterpreter.magnify(by: factor, at: location, finished: finished, context: &$0) }
     }
 
     /// One Apple Pencil sample: the tip is the pointer, touching is the primary button.
@@ -1824,15 +1844,9 @@ public final class SessionModel: Identifiable {
     }
 
     private func scheduleTimer() {
-        timerTask?.cancel()
-        timerTask = nil
-        guard let deadline = nextGestureDeadline else { return }
         let clock = dependencies.clock
-        timerTask = Task { [weak self] in
-            let wait = deadline - clock.uptime
-            if wait > 0 { try? await clock.sleep(for: .seconds(wait)) }
-            guard let self, !Task.isCancelled else { return }
-            self.timerTask = nil
+        gestureTimer.schedule(at: nextGestureDeadline, clock: clock) { [weak self] in
+            guard let self else { return }
             let now = clock.uptime
             for surface in [TouchSurface.stage, .deck] {
                 self.run(on: surface) { interpreter, context in
@@ -2195,7 +2209,7 @@ public final class SessionModel: Identifiable {
         // Docking folds the strip away by itself; what is kept is what the user chose.
         preferences.areControlsCollapsed = controlsCollapsedBeforeDocking ?? uiState.areControlsCollapsed
         preferences.accessoryPage = uiState.accessoryPage
-        if uiState.zoomMode != .free { preferences.zoomMode = uiState.zoomMode }
+        if !uiState.foldPose.fitsDesktopToPane, uiState.zoomMode != .free { preferences.zoomMode = uiState.zoomMode }
         preferences.isAudioMuted = isAudioMuted
         preferences.isHDREnabled = isHDREnabled
         preferences.save(to: dependencies.defaults)

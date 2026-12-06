@@ -1,6 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+import Foundation
 import RemoteDesktopCore
 
 /// The state machine behind both interpreters. They share everything about finger bookkeeping, the
@@ -168,9 +169,8 @@ struct GestureEngine: Sendable, Hashable {
     private var pendingSecondaryClick: PendingSecondaryClick?
     /// The target the held buttons were pressed on, so they can be released even if it goes away.
     private var pressTarget: PointerTarget?
-    /// Two-finger moves of one platform event are applied together; see `flushTwoFinger`.
-    private var twoFingerNeedsUpdate = false
-    private var twoFingerUpdateTime = 0.0
+    /// Apply all fingers in a platform move together before choosing a gesture or its direction.
+    private var multiFingerMoveTime: Double?
 
     init(style: Style, configuration: GestureConfiguration, zoomAnchor: TrackpadInterpreter.ZoomAnchor) {
         self.style = style
@@ -183,10 +183,7 @@ struct GestureEngine: Sendable, Hashable {
     mutating func handle(_ samples: [TouchSample], context: inout InteractionContext) -> [InteractionEffect] {
         var out: [InteractionEffect] = []
         for sample in samples {
-            // Both fingers of a two-finger gesture usually move in the same event. Looking at them
-            // one at a time would see a pinch in every fast scroll, so their moves are coalesced.
-            let coalesces = sample.phase == .moved && isTwoFingerMember(sample.id)
-            if !coalesces { flushTwoFinger(&context, &out) }
+            if sample.phase != .moved { flushMultiFingerMove(&context, &out) }
             // A late timer must not change the outcome: time is taken from the samples themselves.
             recogniseLongPress(at: sample.timestamp, &context, &out)
             switch sample.phase {
@@ -196,7 +193,7 @@ struct GestureEngine: Sendable, Hashable {
             case .cancelled: cancelled(sample, &context, &out)
             }
         }
-        flushTwoFinger(&context, &out)
+        flushMultiFingerMove(&context, &out)
         if touches.isEmpty {
             if state != .idle {
                 abandon(&context, &out)
@@ -283,7 +280,6 @@ struct GestureEngine: Sendable, Hashable {
         case .panning(let id, _):
             beginTwoFinger(first: id, second: sample.id, time: sample.timestamp)
         case .twoFinger(let gesture) where configuration.forwardsGestures && gesture.latch == .undecided && touches.count == 3:
-            twoFingerNeedsUpdate = false
             state = .threeFinger(ThreeFinger(ids: Array(touches.keys), startCentroid: centroid(of: Array(touches.keys)), startTime: sample.timestamp))
         case .twoFingerTap:
             state = .ignoring
@@ -300,26 +296,19 @@ struct GestureEngine: Sendable, Hashable {
 
         switch state {
         case .twoFinger(let gesture) where gesture.contains(sample.id):
-            twoFingerNeedsUpdate = true
-            twoFingerUpdateTime = sample.timestamp
+            multiFingerMoveTime = max(multiFingerMoveTime ?? sample.timestamp, sample.timestamp)
 
         case .twoFingerTap(let tap) where tap.id == sample.id:
             if sample.location.distance(to: tap.start) > configuration.tapSlop {
                 state = .ignoring
             }
 
-        case .threeFinger(var gesture) where gesture.ids.contains(sample.id):
-            let travel = centroid(of: gesture.ids) - gesture.startCentroid
-            gesture.maxTravel = max(gesture.maxTravel, travel.length)
-            guard travel.length >= configuration.threeFingerSwipeDistance else {
-                state = .threeFinger(gesture)
-                return
-            }
-            state = .ignoring
-            threeFingerSwipe(travel, &context, &out)
+        case .threeFinger(let gesture) where gesture.ids.contains(sample.id):
+            multiFingerMoveTime = sample.timestamp
 
         case .pending(var finger) where finger.id == sample.id:
-            let elapsed = sample.timestamp - finger.lastTime
+            let travel = sample.location - finger.start
+            let elapsed = sample.timestamp - finger.startTime
             finger.maxTravel = max(finger.maxTravel, sample.location.distance(to: finger.start))
             finger.last = sample.location
             finger.lastTime = sample.timestamp
@@ -333,7 +322,7 @@ struct GestureEngine: Sendable, Hashable {
             case .touch:
                 if context.viewport.isPannable {
                     state = .panning(id: finger.id, last: sample.location)
-                    pan(by: delta, &context, &out)
+                    pan(by: travel, &context, &out)
                 } else {
                     state = .moving(finger)
                     point(context.viewport.remotePoint(for: sample.location), buttons: [], &context, &out)
@@ -344,7 +333,7 @@ struct GestureEngine: Sendable, Hashable {
                 } else {
                     state = .moving(finger)
                 }
-                movePointer(by: delta, elapsed: elapsed, &context, &out)
+                movePointer(by: travel, elapsed: elapsed, &context, &out)
             }
 
         case .panning(let id, _) where id == sample.id:
@@ -365,7 +354,7 @@ struct GestureEngine: Sendable, Hashable {
             }
 
         case .longPressed(var finger) where finger.id == sample.id:
-            let elapsed = sample.timestamp - finger.lastTime
+            let elapsed = sample.timestamp - finger.startTime
             finger.last = sample.location
             finger.lastTime = sample.timestamp
             let slop = style == .touch ? configuration.tapSlop : configuration.pointerMoveSlop
@@ -381,7 +370,7 @@ struct GestureEngine: Sendable, Hashable {
                 dragMoved(to: sample.location, time: sample.timestamp, &context, &out)
             case .trackpad:
                 beginDrag(finger: finger, time: sample.timestamp, &context, &out)
-                movePointer(by: delta, elapsed: elapsed, &context, &out)
+                movePointer(by: sample.location - finger.start, elapsed: elapsed, &context, &out)
             }
 
         case .dragging(var drag) where drag.id == sample.id:
@@ -605,10 +594,6 @@ struct GestureEngine: Sendable, Hashable {
 
     // MARK: Two fingers
 
-    private func isTwoFingerMember(_ id: Int) -> Bool {
-        if case .twoFinger(let gesture) = state { gesture.contains(id) } else { false }
-    }
-
     private mutating func beginTwoFinger(first: Int, second: Int, time: Double) {
         lastTap = nil
         guard let a = touches[first], let b = touches[second] else {
@@ -646,23 +631,34 @@ struct GestureEngine: Sendable, Hashable {
         (configuration.naturalScrolling ? 1 : -1) * configuration.scrollSpeed / context.viewport.scale
     }
 
-    private mutating func flushTwoFinger(_ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
-        guard twoFingerNeedsUpdate else { return }
-        twoFingerNeedsUpdate = false
+    private mutating func flushMultiFingerMove(_ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
+        guard let time = multiFingerMoveTime else { return }
+        multiFingerMoveTime = nil
+        if case .threeFinger(var gesture) = state {
+            let travel = centroid(of: gesture.ids) - gesture.startCentroid
+            gesture.maxTravel = max(gesture.maxTravel, travel.length)
+            if travel.length >= configuration.threeFingerSwipeDistance {
+                state = .ignoring
+                threeFingerSwipe(travel, &context, &out)
+            } else {
+                state = .threeFinger(gesture)
+            }
+            return
+        }
         guard case .twoFinger(var gesture) = state,
               let a = touches[gesture.first],
               let b = touches[gesture.second]
         else { return }
-        let time = twoFingerUpdateTime
         let centroid = a.midpoint(to: b)
         let spacing = a.distance(to: b)
         gesture.maxTravel = max(gesture.maxTravel, a.distance(to: gesture.startA), b.distance(to: gesture.startB))
 
-        // Turned since the last update: the sine of the small angle between the two finger vectors.
+        // Signed angle since the last sample, including turns too large for the small-angle approximation.
         let vector = b - a
         var turn = 0.0
-        if gesture.lastVector.length > 1, vector.length > 1 {
-            turn = (gesture.lastVector.dx * vector.dy - gesture.lastVector.dy * vector.dx) / (gesture.lastVector.length * vector.length)
+        if configuration.forwardsGestures, gesture.lastVector.length > 1, vector.length > 1 {
+            let previous = gesture.lastVector
+            turn = atan2(previous.dx * vector.dy - previous.dy * vector.dx, previous.dx * vector.dx + previous.dy * vector.dy)
         }
         gesture.rotation += turn
         gesture.lastVector = vector
@@ -686,6 +682,7 @@ struct GestureEngine: Sendable, Hashable {
                         gesture.latch = .scroll
                     } else {
                         gesture.latch = turned > apart ? .rotate : .magnify
+                        turn = gesture.rotation
                     }
                 } else {
                     // Whichever is further past its threshold wins, and stays until the fingers lift.
@@ -702,7 +699,9 @@ struct GestureEngine: Sendable, Hashable {
         let delta = centroid - gesture.lastCentroid
         switch gesture.latch {
         case .undecided:
-            break
+            // Nothing has been delivered. Keep the original centre and spacing for the first output.
+            state = .twoFinger(gesture)
+            return
         case .scroll:
             let factor = scrollFactor(context)
             sendScroll(&gesture, deltaX: delta.dx * factor, deltaY: delta.dy * factor, &context, &out)
@@ -1027,7 +1026,7 @@ struct GestureEngine: Sendable, Hashable {
 
     /// Ends whatever gesture is in progress without completing it.
     private mutating func abandon(_ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
-        twoFingerNeedsUpdate = false
+        multiFingerMoveTime = nil
         if case .twoFinger(let gesture) = state {
             switch gesture.latch {
             case .undecided:

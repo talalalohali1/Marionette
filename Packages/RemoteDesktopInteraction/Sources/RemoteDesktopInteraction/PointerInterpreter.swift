@@ -160,17 +160,17 @@ public struct PointerInterpreter: Sendable, Hashable {
         return out
     }
 
-    /// A magnify step (a pinch on a trackpad): zooms the viewport around `location`. Nothing is sent
-    /// to the remote machine. Call `context.viewport.settle()` when the pinch ends to snap back to
-    /// fit.
+    /// Zooms around the trackpad pointer. The final sample also settles the viewport near fit.
     public mutating func magnify(
         by factor: Double,
         at location: ViewPoint,
+        finished: Bool = false,
         context: inout InteractionContext
     ) -> [InteractionEffect] {
         guard location.x.isFinite, location.y.isFinite else { return [] }
         let before = context.viewport
-        context.viewport.zoom(by: factor, around: location)
+        if factor != 1 { context.viewport.zoom(by: factor, around: location) }
+        if finished { context.viewport.settle() }
         return context.viewport != before ? [.viewportChanged] : []
     }
 

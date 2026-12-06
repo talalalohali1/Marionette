@@ -231,6 +231,15 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         #expect(send(&deck, sample(.ended, gap, at: 0.1)).isEmpty)
     }
 
+    @Test func aTapJustOutsideEitherLetterTypesTheNearerLetter() {
+        for (id, x) in [("a", frame("a").maxX + 1), ("s", frame("s").minX - 1)] {
+            var deck = recognizer()
+            let touch = ViewPoint(x: x, y: frame(id).midY)
+            _ = send(&deck, sample(.began, touch, at: 0))
+            #expect(keys(send(&deck, sample(.ended, touch, at: 0.08))) == ["down \(id)", "up \(id)"])
+        }
+    }
+
     @Test func aCancelledTouchOnAKeyTypesNothingAndAResetLetsHeldKeysGo() {
         var deck = recognizer()
         _ = send(&deck, sample(.began, on("a"), at: 0, finger: 1))

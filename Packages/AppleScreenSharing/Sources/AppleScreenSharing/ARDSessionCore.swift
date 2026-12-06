@@ -131,8 +131,9 @@ final class ARDSessionCore: Sendable, InputSink {
     }
 
     /// What a move that may replace an earlier one moves: only a move of the same kind does.
-    enum MoveKind {
-        case pointer
+    enum MoveKind: Equatable {
+        case hover(display: DisplayID, generation: UInt64)
+        case drag
         /// The same fingers, all still touching.
         case touch
     }
@@ -201,6 +202,18 @@ final class ARDSessionCore: Sendable, InputSink {
         var inputOpensAt: ContinuousClock.Instant { max(inputHeldUntil, displayChangeHoldUntil ?? inputHeldUntil) }
         /// Input sealed-in-order but not yet sent, while the Mac is not taking input.
         var heldInput: [Data] = []
+        var lastHeldMove: MoveKind?
+
+        /// Across a login or resize, only the latest uninterrupted hover matters. Every drag
+        /// sample and button transition is kept, including the release before the next hover.
+        mutating func holdInput(_ messages: [Data], move: MoveKind? = nil) {
+            if case .hover = move, move == lastHeldMove, messages.count == 1, !heldInput.isEmpty {
+                heldInput[heldInput.count - 1] = messages[0]
+            } else {
+                heldInput.append(contentsOf: messages)
+            }
+            lastHeldMove = move
+        }
         /// The latest pointer or touch move, waiting for a backed-up connection to drain.
         var pendingMove: (message: Data, kind: MoveKind)?
         var moveFlush: Task<Void, Never>?
@@ -461,7 +474,9 @@ final class ARDSessionCore: Sendable, InputSink {
                 }
                 let moved = position != shared.lastPointer
                 shared.lastPointer = position
-                move = pointer.buttons == shared.buttonsDown ? .pointer : nil
+                if pointer.buttons == shared.buttonsDown {
+                    move = pointer.buttons.isEmpty ? .hover(display: pointer.display, generation: pointer.layoutGeneration) : .drag
+                }
                 shared.buttonsDown = pointer.buttons
                 messages.append(pointerMessage(buttonMask: AppleButtonMask.encode(pointer.buttons), x: position.x, y: position.y, &shared))
                 // Not after a press or release either, even one that lands a little way off: a
@@ -586,28 +601,24 @@ final class ARDSessionCore: Sendable, InputSink {
     /// gestures are never dropped, and a waiting move goes out ahead of them.
     private func deliverInput(_ messages: [Data], move: MoveKind? = nil) {
         guard !messages.isEmpty else { return }
-        let now = ContinuousClock.now
         let backlog = connection.queuedBytes
         shared.withLock { shared in
-            let sendNow: [Data]
-            if now >= shared.inputOpensAt {
+            if ContinuousClock.now >= shared.inputOpensAt {
+                for message in shared.heldInput { connection.send(message) }
+                shared.heldInput.removeAll()
                 if let move, backlog >= Self.inputBacklogLimit, let last = messages.last {
-                    let other = shared.pendingMove.flatMap { $0.kind == move ? nil : $0.message }
+                    if let previous = shared.pendingMove, previous.kind != move { connection.send(previous.message) }
                     shared.pendingMove = (last, move)
                     scheduleMoveFlush(&shared)
-                    sendNow = other.map { [$0] } ?? []
                 } else {
-                    sendNow = shared.heldInput + (shared.pendingMove.map { [$0.message] } ?? []) + messages
-                    shared.heldInput.removeAll()
+                    if let previous = shared.pendingMove { connection.send(previous.message) }
                     shared.pendingMove = nil
+                    for message in messages { connection.send(message) }
                 }
             } else {
-                shared.heldInput.append(contentsOf: messages)
+                shared.holdInput(messages, move: move)
                 scheduleInputFlush(&shared)
-                sendNow = []
             }
-            // Inside the lock, as everything that sends input is, so that a nudge cannot overtake it.
-            for message in sendNow { connection.send(message) }
         }
     }
 
@@ -617,8 +628,12 @@ final class ARDSessionCore: Sendable, InputSink {
         guard timing.holdsInputAroundDisplayChanges else { return }
         let flushNow: Bool = shared.withLock { shared in
             shared.displayChangeHoldUntil = instant
+            if shared.inputOpensAt > .now, let pending = shared.pendingMove {
+                shared.holdInput([pending.message], move: pending.kind)
+                shared.pendingMove = nil
+            }
             // The waiting flush was timed for the old hold; time it for this one.
-            guard shared.inputFlush != nil else { return false }
+            guard shared.inputFlush != nil || !shared.heldInput.isEmpty else { return false }
             shared.inputFlush?.cancel()
             shared.inputFlush = nil
             guard shared.inputOpensAt > .now else { return true }
@@ -722,7 +737,7 @@ final class ARDSessionCore: Sendable, InputSink {
                     // Inside the lock, so that a newer move cannot go out before the move back. Input
                     // still held goes first, even once the hold is over and its flush has yet to run.
                     if ContinuousClock.now < shared.inputOpensAt || !shared.heldInput.isEmpty {
-                        shared.heldInput += nudge
+                        shared.holdInput(nudge)
                         self.scheduleInputFlush(&shared)
                     } else {
                         for message in nudge { self.connection.send(message) }

@@ -31,6 +31,8 @@ public final class DisplayRenderer: Sendable {
     private struct State {
         var inputs = RenderInputs()
         var isRenderScheduled = false
+        var requestedDraw: UInt64 = 0
+        var presentedDraw: UInt64?
         var contentsScale = 0.0
         /// The colour space the layer is tagged with; `nil` until the first frame says.
         var layerColorSpace: CGColorSpace?
@@ -49,7 +51,9 @@ public final class DisplayRenderer: Sendable {
     /// renderer touches just its drawable (`drawableSize`, `nextDrawable`) from the render queue,
     /// which Core Animation supports from any one thread at a time.
     private final class LayerBox: @unchecked Sendable {
-        let layer = CAMetalLayer()
+        let layer: CAMetalLayer
+
+        init(_ layer: CAMetalLayer) { self.layer = layer }
     }
 
     /// `@unchecked Sendable`: all Metal state lives here and is only ever touched on `queue`.
@@ -63,16 +67,18 @@ public final class DisplayRenderer: Sendable {
 
     private let state = Mutex(State())
     private let queue = DispatchQueue(label: "llc.turing.Marionette.render", qos: .userInteractive, autoreleaseFrequency: .workItem)
-    private let layerBox = LayerBox()
+    private let layerBox: LayerBox
     private let coreBox: CoreBox?
 
     /// Creates a renderer on the system's default GPU. Without one the renderer is inert: it accepts
     /// everything, keeps the last frame for ``snapshot(maximumPixelDimension:)``, and draws nothing.
-    public init() {
+    public convenience init() { self.init(layer: CAMetalLayer()) }
+
+    init(layer: CAMetalLayer) {
+        layerBox = LayerBox(layer)
         let device = MTLCreateSystemDefaultDevice()
         coreBox = device.flatMap(RenderCore.init(device:)).map(CoreBox.init)
 
-        let layer = layerBox.layer
         layer.device = coreBox?.core.device
         layer.pixelFormat = RenderCore.pixelFormat
         layer.framebufferOnly = true
@@ -157,6 +163,7 @@ public final class DisplayRenderer: Sendable {
     public func setNeedsRender() {
         guard let coreBox else { return }
         let shouldSchedule = state.withLock { state in
+            state.requestedDraw &+= 1
             if state.isDrawingSuspended || state.isRenderScheduled { return false }
             state.isRenderScheduled = true
             return true
@@ -165,15 +172,25 @@ public final class DisplayRenderer: Sendable {
         let layerBox = layerBox
         queue.async { [weak self] in
             guard let self else { return }
-            let inputs: RenderInputs? = self.state.withLock { state in
+            let geometry: RenderGeometry? = self.state.withLock { state in
                 state.isRenderScheduled = false
-                // Suspended after this draw was asked for: the resume draws instead.
-                return state.isDrawingSuspended ? nil : state.inputs
+                guard !state.isDrawingSuspended, state.presentedDraw != state.requestedDraw else { return nil }
+                return state.inputs.geometry
             }
-            guard let inputs else { return }
-            coreBox.core.render(inputs, to: layerBox.layer)
+            guard let geometry, let drawable = coreBox.core.nextDrawable(for: geometry, on: layerBox.layer) else { return }
+            // Frames and pointer events can arrive while Metal is waiting for a drawable.
+            let latest: (RenderInputs, UInt64)? = self.state.withLock { state in
+                state.isDrawingSuspended ? nil : (state.inputs, state.requestedDraw)
+            }
+            guard let (inputs, request) = latest,
+                  inputs.geometry.viewSize == geometry.viewSize, inputs.geometry.deviceScale == geometry.deviceScale,
+                  coreBox.core.render(inputs, to: drawable)
+            else { return }
             let path = coreBox.core.texturePath
-            self.state.withLock { $0.texturePath = path }
+            self.state.withLock {
+                $0.presentedDraw = request
+                $0.texturePath = path
+            }
         }
     }
 

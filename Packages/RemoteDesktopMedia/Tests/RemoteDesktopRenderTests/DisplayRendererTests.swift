@@ -3,9 +3,12 @@
 
 import CoreGraphics
 import Foundation
+import Metal
+import QuartzCore
 import RemoteDesktopCore
 @testable import RemoteDesktopRender
 import RemoteDesktopSimulated
+import Synchronization
 import Testing
 
 /// A 100 x 100 point view at one device pixel per point, so points and offscreen pixels coincide.
@@ -27,8 +30,62 @@ private func render(_ renderer: DisplayRenderer, width: Int = 100, height: Int =
     try Bitmap(try #require(renderer.renderOffscreen(pixelWidth: width, pixelHeight: height)))
 }
 
+private final class UpdatingMetalLayer: CAMetalLayer {
+    let acquired = Mutex(0)
+    let whileAcquiring = Mutex<(@Sendable () -> Void)?>(nil)
+
+    override func nextDrawable() -> (any CAMetalDrawable)? {
+        let update = whileAcquiring.withLock { action in
+            defer { action = nil }
+            return action
+        }
+        acquired.withLock { $0 += 1 }
+        update?()
+        return super.nextDrawable()
+    }
+}
+
 @Suite(.enabled(if: hasMetalDevice))
 struct DisplayCompositionTests {
+    @Test func aFrameAndCursorArrivingDuringDrawableAcquisitionUseThatDrawable() throws {
+        let layer = UpdatingMetalLayer()
+        let renderer = DisplayRenderer(layer: layer)
+        let frame = try makeFrame(width: 32, height: 32) { _, _ in .red }
+        layer.whileAcquiring.withLock { action in
+            action = {
+                renderer.submit(frame)
+                renderer.setLocalPointer(PixelPoint(x: 10, y: 20))
+            }
+        }
+        renderer.setGeometry(geometry())
+        // The callback queues another draw while the first one is running.
+        renderer.waitUntilIdle()
+        renderer.waitUntilIdle()
+        #expect(renderer.texturePath != nil)
+        #expect(layer.acquired.withLock { $0 } == 1)
+    }
+
+    @Test func aFoldDuringDrawableAcquisitionRetriesAtTheNewSize() throws {
+        let layer = UpdatingMetalLayer()
+        let renderer = DisplayRenderer(layer: layer)
+        var page = geometry()
+        page.viewSize.width = 50
+        let folded = page
+        let frame = try makeFrame(width: 32, height: 32) { _, _ in .red }
+        layer.whileAcquiring.withLock { action in
+            action = {
+                renderer.setGeometry(folded)
+                renderer.submit(frame)
+            }
+        }
+        renderer.setGeometry(geometry())
+        renderer.waitUntilIdle()
+        renderer.waitUntilIdle()
+        #expect(renderer.texturePath != nil)
+        #expect(layer.drawableSize.width == 50)
+        #expect(layer.acquired.withLock { $0 } == 2)
+    }
+
     @Test func frameLandsAtContentFrameAndLetterboxIsBackground() throws {
         let renderer = DisplayRenderer()
         #expect(renderer.isAvailable)

@@ -33,7 +33,7 @@ struct SessionScreen: View {
     /// The user's full screen with the whole screen to itself: only then are the system's own
     /// overlays and gestures held back. A window has no clock or home indicator to hide, and its
     /// edges are not the screen's.
-    private var ownsTheScreen: Bool { showsRemoteDisplay && session.uiState.isFullScreen && !session.uiState.isWindowed }
+    private var ownsTheScreen: Bool { hidesTitleBar && !session.uiState.isWindowed }
 
     var body: some View {
         NavigationStack {
@@ -116,7 +116,7 @@ struct SessionScreen: View {
         case .failed(let failure):
             FailureView(session: session, failure: failure)
         case .connected, .reconnecting, .ended:
-            SessionArrangement(foldOverride: launchOptions.foldOverride, onPoseChange: { session.setDeckDocked($0 == .docked) }) {
+            SessionArrangement(foldOverride: launchOptions.foldOverride, onPoseChange: session.setFoldPose) {
                 RemoteDisplayStage(session: session)
             } deck: {
                 InputDeck(session: session)

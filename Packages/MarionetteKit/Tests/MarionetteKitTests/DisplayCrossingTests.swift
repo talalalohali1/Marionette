@@ -36,6 +36,23 @@ import Testing
         time += 1
     }
 
+    @Test(arguments: [SessionFoldPose.fullyOpen, .book])
+    func theDuoKeepsTheChosenDisplayWhenThePointerHitsTheEdge(_ pose: SessionFoldPose) async throws {
+        let fixture = try twoDisplays(edge: .bottom)
+        let model = try await fixture.connectedModel()
+        let displays = model.layout.displays
+        model.setFoldPose(pose)
+        let frame = model.uiState.viewport.contentFrame
+        var time = 1.0
+        stroke(model, dx: 0, dy: 1200, time: &time)
+        #expect(model.uiState.pointer.y == Double(displays[0].pixelSize.height - 1))
+        #expect(model.selectedDisplay?.id == displays[0].id)
+        #expect(model.uiState.viewport.contentFrame == frame)
+        model.selectDisplay(displays[1].id)
+        #expect(model.selectedDisplay?.id == displays[1].id)
+        model.disconnect()
+    }
+
     @Test func thePointerGoesOnToTheSecondaryDisplayAndBack() async throws {
         let fixture = try twoDisplays()
         let model = try await fixture.connectedModel()

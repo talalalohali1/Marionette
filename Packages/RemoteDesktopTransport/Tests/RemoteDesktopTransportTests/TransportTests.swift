@@ -332,6 +332,21 @@ private final class CoalescingSOCKSProxy: Sendable {
 }
 
 @Suite struct UDPDatagramChannelTests {
+    @Test(arguments: ["127.0.0.1", "::1"])
+    func aNumericStreamPeerCanBeUsedForMedia(_ peer: String) throws {
+        let channel = try UDPDatagramChannel.open(host: peer, isResolvedPeer: true, options: DatagramOptions(remotePort: 9))
+        defer { channel.close() }
+        #expect(channel.localPort != 0)
+    }
+
+    @Test func anAlreadyResolvedPeerCannotTriggerAnotherNameLookup() throws {
+        #expect(throws: TransportError.self) {
+            try UDPDatagramChannel.open(host: "localhost", isResolvedPeer: true, options: DatagramOptions(remotePort: 9))
+        }
+        let channel = try UDPDatagramChannel.open(host: "localhost", options: DatagramOptions(remotePort: 9))
+        channel.close()
+    }
+
     @Test func exchangesDatagramsBetweenFixedPorts() async throws {
         let first = try UDPDatagramChannel.open(host: "127.0.0.1", options: DatagramOptions(remotePort: 9))
         let firstPort = first.localPort

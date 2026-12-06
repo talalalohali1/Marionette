@@ -30,14 +30,6 @@ struct ControlStrip: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-    @Environment(\.foldContext) private var fold
-
-    /// Held like a book, the fold runs down the screen: the strip keeps to the half after it rather
-    /// than sit across it.
-    private var foldClearance: CGFloat {
-        guard fold.pose == .book, let division = fold.division else { return 0 }
-        return division.maxX
-    }
 
     /// A column in the side strip. Not while a keyboard or the deck is up: those take the full
     /// width, side strip included, and leave no height for a column above them.
@@ -102,7 +94,6 @@ struct ControlStrip: View {
         var inset = side == .leading ? leadingInset : trailingInset
         if vertical, side == barEdge { return max((inset - 44) / 2, 10) }
         if side == barEdge, session.uiState.showsFullScreen { inset = 0 }
-        if side == .leading { return max(12 + inset, vertical ? 0 : foldClearance + 8) }
         return 12 + inset
     }
 
@@ -134,20 +125,20 @@ struct ControlStrip: View {
             if session.acceptsInput {
                 SessionPasteControl(session: session, tipArrowEdge: vertical ? (barEdge == .leading ? .leading : .trailing) : .bottom)
             }
-            StripDivider(vertical: vertical)
-            // Screen Sharing's two zooms: Scale to Fit, which keeps the picture fitted through
-            // rotations and folds, and Actual Size, a zoom like any other.
-            if !compact {
-                item("Actual Size", systemImage: "1.magnifyingglass") { session.setZoomMode(.actualSize) }
-                    .accessibilityIdentifier("actual-size")
+            if !ui.foldPose.fitsDesktopToPane {
+                StripDivider(vertical: vertical)
+                if !compact {
+                    item("Actual Size", systemImage: "1.magnifyingglass") { session.setZoomMode(.actualSize) }
+                        .accessibilityIdentifier("actual-size")
+                }
+                item("Scale to Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") { session.setScaleToFit(true) }
+                    .disabled(ui.zoomMode == .fit)
+                    .accessibilityIdentifier("scale-to-fit")
             }
-            item("Scale to Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") { session.setScaleToFit(true) }
-                .disabled(ui.zoomMode == .fit)
-                .accessibilityIdentifier("scale-to-fit")
             StripDivider(vertical: vertical)
             moreMenu
             // In a window there is no leaving full screen: the session is the window.
-            if ui.isFullScreen && !ui.isWindowed {
+            if ui.isFullScreen && !ui.isWindowed && !ui.foldPose.fitsDesktopToPane {
                 item("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") { setFullScreen(false) }
                     .accessibilityIdentifier("exit-full-screen")
             }

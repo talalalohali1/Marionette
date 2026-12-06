@@ -22,7 +22,6 @@ struct RemoteDragWell: View {
     /// How much larger than on the device the well is drawn: a monitor is looked at from further away.
     var magnification: CGFloat = 1
 
-    @Environment(\.foldContext) private var fold
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The surface's coordinate space, as the well's frame is reported in it.
@@ -60,15 +59,8 @@ struct RemoteDragWell: View {
         .allowsHitTesting(false)
     }
 
-    /// The part of the surface the well may use: the visible picture, and of that the side after
-    /// the fold when the device is held like a book, where the other floating controls are too.
     private var region: CGRect? {
-        guard var region = session.visiblePicture(on: surface).map(CGRect.init) else { return nil }
-        if surface == .device, fold.pose == .book, let division = fold.division {
-            let after = region.intersection(CGRect(x: division.maxX + 8, y: region.minY, width: max(0, region.maxX - division.maxX - 8), height: region.height))
-            if !after.isNull, after.width >= 160 { region = after }
-        }
-        return region
+        session.visiblePicture(on: surface).map(CGRect.init)
     }
 }
 

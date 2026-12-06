@@ -78,9 +78,9 @@ final class RenderCore {
 
     // MARK: Targets
 
-    /// Draws into the layer's next drawable and presents it.
-    func render(_ inputs: RenderInputs, to layer: CAMetalLayer) {
-        guard let size = inputs.geometry.drawablePixelSize else { return }
+    /// Acquiring the surface can wait for a previous frame to leave the display.
+    func nextDrawable(for geometry: RenderGeometry, on layer: CAMetalLayer) -> (any CAMetalDrawable)? {
+        guard let size = geometry.drawablePixelSize else { return nil }
         let drawableSize = CGSize(width: size.width, height: size.height)
         if layer.drawableSize != drawableSize {
             layer.drawableSize = drawableSize
@@ -89,13 +89,19 @@ final class RenderCore {
         // back-pressure that keeps this queue from running ahead of the display. The layer's pixel
         // format changes on the main actor when frames turn HDR or back, so the drawable's own
         // format decides the pipeline.
-        guard let drawable = layer.nextDrawable(),
-              let pipelines = loadPipelines(for: drawable.texture.pixelFormat),
+        return layer.nextDrawable()
+    }
+
+    /// Presents the current picture and cursor in the acquired surface.
+    func render(_ inputs: RenderInputs, to drawable: any CAMetalDrawable) -> Bool {
+        let size = (width: drawable.texture.width, height: drawable.texture.height)
+        guard let pipelines = loadPipelines(for: drawable.texture.pixelFormat),
               let commandBuffer = commandQueue.makeCommandBuffer()
-        else { return }
+        else { return false }
         encode(inputs, into: drawable.texture, pixelSize: size, commandBuffer: commandBuffer, pipelines: pipelines)
         commandBuffer.present(drawable)
         commandBuffer.commit()
+        return true
     }
 
     /// Draws the same composition into a texture and reads it back.

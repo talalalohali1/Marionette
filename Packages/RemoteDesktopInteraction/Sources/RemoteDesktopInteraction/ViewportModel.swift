@@ -10,7 +10,8 @@ public import RemoteDesktopCore
 /// re-clamps, so the model is always self-consistent.
 ///
 /// Rules:
-/// - *Fit* letterboxes inside the safe area only; the software keyboard never rescales the desktop.
+/// - *Fit* letterboxes inside the safe area. Locking the fit keeps the whole display visible in
+///   the space above any keyboard or controls.
 /// - *Fill* covers the whole view, edge to edge.
 /// - On each axis the content is clamped against ``availableRect``: content that fits is centred in
 ///   it (so a letterboxed desktop slides up when the keyboard appears); larger content may be panned
@@ -44,10 +45,9 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         var contentWidth: Double { Double(max(contentSize.width, 0)) }
         var contentHeight: Double { Double(max(contentSize.height, 0)) }
 
-        var fitScale: Double {
-            let safe = safeRect
-            guard !contentSize.isEmpty, safe.width > 0, safe.height > 0 else { return 1 }
-            return ViewportModel.usable(min(safe.width / contentWidth, safe.height / contentHeight))
+        func fitScale(in rect: ViewRect) -> Double {
+            guard !contentSize.isEmpty, rect.width > 0, rect.height > 0 else { return 1 }
+            return ViewportModel.usable(min(rect.width / contentWidth, rect.height / contentHeight))
         }
 
         var fillScale: Double {
@@ -61,6 +61,15 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     }
 
     private var inputs: Inputs
+
+    private struct PreviousZoom: Sendable, Hashable, Codable {
+        var inputs: Inputs
+        var mode: ZoomMode
+        var scale: Double
+        var origin: ViewPoint
+    }
+
+    private var previousZoom: PreviousZoom?
 
     /// Size of the local view, in points.
     public var viewSize: ViewSize {
@@ -86,8 +95,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         set { update(recentres: false) { $0.safeAreaInsets = newValue } }
     }
 
-    /// Things that cover the view temporarily, such as the software keyboard. Never changes the
-    /// scale; only where the content may sit.
+    /// Things that cover the view temporarily, such as the software keyboard.
     public var obstructionInsets: ViewInsets {
         get { inputs.obstructionInsets }
         set { update(recentres: false) { $0.obstructionInsets = newValue } }
@@ -118,8 +126,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
 
     public var bounds: ViewRect { inputs.bounds }
 
-    /// The part of the view that is neither under bars nor under the keyboard: the bounds inset, per
-    /// edge, by the larger of the safe-area and obstruction insets.
+    /// The part of the view clear of system bars and the local keyboard or deck.
     public var availableRect: ViewRect { inputs.availableRect }
 
     /// Where the whole display lands in the view. The renderer draws exactly this rectangle.
@@ -127,7 +134,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         ViewRect(x: origin.x, y: origin.y, width: inputs.contentWidth * scale, height: inputs.contentHeight * scale)
     }
 
-    public var fitScale: Double { inputs.fitScale }
+    public var fitScale: Double { inputs.fitScale(in: previousZoom == nil ? inputs.safeRect : availableRect) }
     public var fillScale: Double { inputs.fillScale }
     /// One remote pixel per device pixel.
     public var actualSizeScale: Double { inputs.actualSizeScale }
@@ -165,7 +172,26 @@ public struct ViewportModel: Sendable, Hashable, Codable {
 
     // MARK: Intents
 
+    /// Fit the complete display to a dedicated pane through pointer input and geometry changes.
+    /// When the pane goes away, restore its previous framing against the current display size.
+    public mutating func setFitLocked(_ locked: Bool) {
+        if locked {
+            guard previousZoom == nil else { return }
+            previousZoom = PreviousZoom(inputs: inputs, mode: mode, scale: scale, origin: origin)
+            setMode(.fit)
+        } else if let saved = previousZoom {
+            let current = inputs
+            previousZoom = nil
+            inputs = saved.inputs
+            mode = saved.mode
+            scale = saved.scale
+            origin = saved.origin
+            update(recentres: true) { $0 = current }
+        }
+    }
+
     public mutating func setMode(_ mode: ZoomMode) {
+        guard previousZoom == nil || mode == .fit else { return }
         self.mode = mode
         switch mode {
         case .fit:
@@ -188,7 +214,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     /// Sets the scale (limited to ``minimumScale``...``maximumScale``), keeping the remote pixel under
     /// `anchor` where it is as far as clamping allows. Switches to ``ZoomMode/free``.
     public mutating func setScale(_ scale: Double, around anchor: ViewPoint) {
-        guard scale.isFinite, scale > 0 else { return }
+        guard previousZoom == nil, scale.isFinite, scale > 0 else { return }
         mode = .free
         rescale(to: clampedScale(scale), around: anchor)
         origin = clampedOrigin(origin)
@@ -197,7 +223,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     /// Moves the content. Returns the part of `delta` that was applied after clamping.
     @discardableResult
     public mutating func pan(by delta: ViewVector) -> ViewVector {
-        guard delta.dx.isFinite, delta.dy.isFinite else { return .zero }
+        guard previousZoom == nil, delta.dx.isFinite, delta.dy.isFinite else { return .zero }
         let target = clampedOrigin(origin + delta)
         let applied = target - origin
         origin = target
@@ -208,6 +234,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     /// away from its edges. Returns the pan that was applied.
     @discardableResult
     public mutating func reveal(_ remotePoint: PixelPoint, margin: Double = 24) -> ViewVector {
+        guard previousZoom == nil else { return .zero }
         let available = availableRect
         let insetX = min(max(margin, 0), available.width / 2)
         let insetY = min(max(margin, 0), available.height / 2)
@@ -230,7 +257,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     /// `point`. Non-zero only within `edgeWidth` of an edge of the available area, and only in
     /// directions the content can still move. Feed `velocity × elapsed` to ``pan(by:)``.
     public func edgeAutoPanVelocity(at point: ViewPoint, edgeWidth: Double = 44, maximumSpeed: Double = 900) -> ViewVector {
-        guard edgeWidth > 0, maximumSpeed > 0 else { return .zero }
+        guard previousZoom == nil, edgeWidth > 0, maximumSpeed > 0 else { return .zero }
         let available = availableRect
         let frame = contentFrame
         func axis(position: Double, lower: Double, upper: Double, origin: Double, extent: Double) -> Double {
@@ -316,7 +343,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         case .free:
             // A resized remote display keeps its zoom relative to fit rather than its raw scale.
             if old.contentSize != inputs.contentSize, !old.contentSize.isEmpty {
-                scale = scale / old.fitScale * fitScale
+                scale = scale / old.fitScale(in: old.safeRect) * fitScale
             }
             scale = clampedScale(scale)
         }

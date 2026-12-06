@@ -755,6 +755,18 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
+    @Test func heldHoversRespectTheDisplayAndEveryInputBoundary() {
+        var shared = ARDSessionCore.Shared(inputHeldUntil: .now)
+        let first = ARDSessionCore.MoveKind.hover(display: DisplayID(1), generation: 1)
+        let other = ARDSessionCore.MoveKind.hover(display: DisplayID(2), generation: 1)
+        let resized = ARDSessionCore.MoveKind.hover(display: DisplayID(2), generation: 2)
+        let moves: [ARDSessionCore.MoveKind?] = [first, first, other, resized, nil, resized, .drag, .drag, .touch, .touch, nil, resized]
+        for (index, move) in moves.enumerated() {
+            shared.holdInput([Data([UInt8(index)])], move: move)
+        }
+        #expect(shared.heldInput == (1..<moves.count).map { Data([UInt8($0)]) })
+    }
+
     /// A Mac discards what a viewer types in the first seconds after its login, so the session
     /// holds input until then and delivers it in order.
     @Test func inputIsHeldUntilTheMacWillTakeItThenArrivesInOrder() async throws {
@@ -767,8 +779,16 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let generation = session.layout.generation
         let connected = ContinuousClock.now
 
+        // Sweep the pointer while the server is discarding input. Only the resting position
+        // should precede the press, but both positions of the subsequent drag must arrive.
+        for x in 0..<240 {
+            session.input.send(.pointer(PointerEvent(display: display.id, position: PixelPoint(x: Double(x), y: 20), layoutGeneration: generation)))
+        }
         session.input.send(.pointer(PointerEvent(display: display.id, position: PixelPoint(x: 10, y: 20), layoutGeneration: generation)))
         session.input.send(.pointer(PointerEvent(display: display.id, position: PixelPoint(x: 10, y: 20), buttons: .primary, layoutGeneration: generation)))
+        for x in [12.0, 15] {
+            session.input.send(.pointer(PointerEvent(display: display.id, position: PixelPoint(x: x, y: 21), buttons: .primary, layoutGeneration: generation)))
+        }
         session.input.send(.pointer(PointerEvent(display: display.id, position: PixelPoint(x: 11, y: 21), layoutGeneration: generation)))
         session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .down)))
         session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .up)))
@@ -780,10 +800,11 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         }
         try await Task.sleep(for: .milliseconds(600))
         #expect(input().isEmpty, "input reached the Mac while it would have been discarded")
-        await until("the held input", timeout: .seconds(5)) { input().count >= 7 }
+        await until("the final key release", timeout: .seconds(5)) { input().last == .key(keysym: 0xffeb, isDown: false) }
         #expect(ContinuousClock.now - connected >= .seconds(1))
         #expect(input() == [
-            .pointer(mask: 0, x: 10, y: 20), .pointer(mask: 1, x: 10, y: 20), .pointer(mask: 0, x: 11, y: 21),
+            .pointer(mask: 0, x: 10, y: 20), .pointer(mask: 1, x: 10, y: 20),
+            .pointer(mask: 1, x: 12, y: 21), .pointer(mask: 1, x: 15, y: 21), .pointer(mask: 0, x: 11, y: 21),
             .key(keysym: 0x61, isDown: true), .key(keysym: 0x61, isDown: false),
             // To a Mac, Command is the Super key.
             .key(keysym: 0xffeb, isDown: true), .key(keysym: 0xffeb, isDown: false),
@@ -1678,12 +1699,18 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         var backend = Self.backend
         backend.sessionTiming.inputSettlingTime = .zero
         backend.sessionTiming.displayChangeInputHold = .milliseconds(400)
+        backend.sessionTiming.pointerNudgeDelay = nil
         let session = try await backend.connect(Self.request(transport))
         let mac = transport.latest
         let configuration = try #require(session.capabilities.displayConfiguration.value)
         let resize = Task { try await configuration.setVirtualDisplays([Self.size(400, 300)]) }
         await until("the change to be sent") { mac.configurations.count == 2 }
         let sent = ContinuousClock.now
+        let display = try Self.display(session)
+        let generation = session.layout.generation
+        for x in 0..<100 {
+            session.input.send(.pointer(PointerEvent(display: display.id, position: PixelPoint(x: Double(x), y: 20), layoutGeneration: generation)))
+        }
         session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .down)))
         session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .up)))
         func keys() -> [ScriptedMac.Received] {
@@ -1695,6 +1722,8 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         // The layout came about 300 ms after the change, and the hold lasts 400 ms after it.
         #expect(ContinuousClock.now - sent >= .milliseconds(600))
         #expect(keys() == [.key(keysym: 0x61, isDown: true), .key(keysym: 0x61, isDown: false)])
+        let moves = mac.record.withLock { $0.messages.filter { if case .pointer = $0 { true } else { false } } }
+        #expect(moves == [.pointer(mask: 0, x: 99, y: 20)])
         await session.disconnect()
     }
 

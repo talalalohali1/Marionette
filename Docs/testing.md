@@ -178,7 +178,7 @@ booted, ready to use.
 | `-MarionetteScenario <name>` | Uses the simulated back end in the named scenario (`hp`, `standard`, `vnc`, `ssh`, `bad-password`, `host-key-changed`, `session-select`, `unreliable-network`, `showcase`, … ; see `ScenarioCatalog` in `Packages/MarionetteKit`). |
 | `-MarionetteUITestMode` | A seeded library, a fixed clock and no animations. |
 | `-MarionetteAutoConnect` | Opens the scenario's computer at launch. |
-| `-MarionetteFoldOverride docked\|book` | Lays a session out as on a partly open iPhone Duo. |
+| `-MarionetteFoldOverride docked\|book\|fullyOpen` | Lays a session out in the chosen iPhone Duo pose. |
 | `-MarionetteAppearance light\|dark` | Forces the appearance (XCUITest does not apply the simulator's). |
 | `-MarionetteClipboardMode explicit\|automatic\|off` | Overrides the clipboard setting. |
 | `-MarionetteExternalMode mirror\|externalOnly\|dual` | Overrides the external display mode. |

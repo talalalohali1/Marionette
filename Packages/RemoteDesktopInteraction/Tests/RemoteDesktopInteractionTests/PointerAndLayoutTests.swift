@@ -7,6 +7,30 @@ import Testing
 
 /// The mouse, the trackpad and the Pencil as an absolute pointer.
 @Suite struct PointerInterpreterTests {
+    @Test func mouseTravelAndClicksKeepThePictureFixedAcrossFoldAndKeyboardChanges() {
+        var context = zoomedContext()
+        context.viewport.setFitLocked(true)
+        var mouse = PointerInterpreter()
+        for width in [880.0, 434, 880] {
+            context.viewport.viewSize = ViewSize(width: width, height: 620)
+            for keyboard in [0.0, 180, 0] {
+                context.viewport.obstructionInsets = ViewInsets(bottom: keyboard)
+                let frame = context.viewport.contentFrame
+                #expect(frame.maxY <= 620 - keyboard + 0.001)
+                let top = ViewPoint(x: frame.midX, y: frame.minY)
+                let bottom = ViewPoint(x: frame.midX, y: frame.maxY)
+                _ = mouse.move(to: top, context: &context)
+                #expect(context.pointer.y == 0)
+                _ = mouse.setButtons(.primary, at: top, context: &context)
+                let drag = mouse.move(to: bottom, context: &context)
+                #expect(drag.pointers.last?.buttons == .primary)
+                #expect(context.pointer.y == 599)
+                _ = mouse.setButtons([], at: bottom, context: &context)
+                #expect(context.viewport.contentFrame == frame)
+            }
+        }
+    }
+
     @Test func hoverMovesThePointerWithoutButtons() {
         var pointer = PointerInterpreter()
         var context = fittedContext()
@@ -97,6 +121,16 @@ import Testing
         #expect(effects.changesViewport)
         #expect(approximately(context.viewport.scale, before * 2))
         #expect(context.viewport.mode == .free)
+    }
+
+    @Test func theLastTrackpadPinchSampleSnapsBackToFit() {
+        var pointer = PointerInterpreter()
+        var context = fittedContext()
+        let anchor = ViewPoint(x: 200, y: 150)
+        _ = pointer.magnify(by: 2, at: anchor, context: &context)
+        let effects = pointer.magnify(by: 0.505, at: anchor, finished: true, context: &context)
+        #expect(context.viewport.mode == .fit)
+        #expect(effects == [.viewportChanged])
     }
 
     @Test func thePencilIsAPointerThatPressesWhileItTouches() {

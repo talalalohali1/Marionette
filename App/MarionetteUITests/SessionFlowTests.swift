@@ -633,6 +633,44 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testFullyOpenDuoUsesTheWidthOfBothPagesOnLaunch() {
+        let app = XCUIApplication.marionette(autoConnect: true, extra: ["-MarionetteFoldOverride", "fullyOpen"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        XCTAssertEqual(app.remoteDisplay.frame.width, app.windows.firstMatch.frame.width, accuracy: 2)
+        XCTAssertFalse(app.buttons["enter-full-screen"].exists)
+        app.showControls()
+        XCTAssertFalse(app.buttons["actual-size"].exists)
+        XCTAssertTrue(app.buttons["more-menu"].exists)
+    }
+
+    @MainActor
+    func testTypingOnTheBookPageKeepsTheDesktopInItsPane() {
+        let app = XCUIApplication.marionette(autoConnect: true, extra: ["-MarionetteFoldOverride", "book"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let keyboard = app.element("mac-keyboard").waitToExist()
+        let picture = app.remoteDisplay.frame
+        let keys = keyboard.frame
+        XCTAssertFalse(app.buttons["enter-full-screen"].exists)
+        XCTAssertTrue(keys.maxX <= picture.minX || keys.minX >= picture.maxX)
+        XCTAssertGreaterThan(min(keys.maxY, picture.maxY) - max(keys.minY, picture.minY), 0)
+        for letter in ["a", "b", "c"] {
+            app.element("mac-key-" + letter).tap()
+            XCTAssertEqual(app.remoteDisplay.frame, picture)
+        }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “abc”"))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        app.buttons["expand-trackpad"].waitToExist().tap()
+        app.buttons["show-mac-keyboard"].waitToExist().tap()
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertEqual(app.remoteDisplay.frame, picture)
+        app.showControls()
+        XCTAssertFalse(app.buttons["actual-size"].exists)
+        XCTAssertFalse(app.buttons["exit-full-screen"].exists)
+        app.buttons["more-menu"].tap()
+        XCTAssertTrue(app.buttons["Disconnect"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testFoldedLikeALaptopTheLowerPaneFollowsTheKeyboardControl() {
         let app = XCUIApplication.marionette(autoConnect: true, extra: ["-MarionetteFoldOverride", "docked"])
         app.remoteDisplay.waitToExist()

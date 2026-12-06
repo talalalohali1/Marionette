@@ -22,6 +22,46 @@ private func isFinite(_ model: ViewportModel) -> Bool {
 }
 
 @Suite struct ViewportModeTests {
+    @Test func aDedicatedPageFitsThroughInputAndRestoresThePreviousFraming() {
+        var model = viewport(400, 300)
+        model.setScale(1, around: ViewPoint(x: 70, y: 100))
+        model.pan(by: ViewVector(dx: -15, dy: 8))
+        let original = model
+        model.setFitLocked(true)
+        model.setFitLocked(true)
+        model.viewSize = ViewSize(width: 200, height: 300)
+        let page = ViewRect(x: 0, y: 75, width: 200, height: 150)
+        model.setMode(.actualSize)
+        model.zoom(by: 2, around: .zero)
+        #expect(model.pan(by: ViewVector(dx: 60, dy: -40)) == .zero)
+        #expect(model.reveal(PixelPoint(x: 799, y: 599)) == .zero)
+        #expect(model.contentFrame == page)
+        model.obstructionInsets = ViewInsets(bottom: 170)
+        #expect(approximately(model.contentFrame.maxY, 130))
+        #expect(approximately(model.contentFrame.minY, 0))
+        #expect(!model.isPannable)
+        #expect(model.mode == .fit)
+        model.obstructionInsets = .zero
+        #expect(model.contentFrame == page)
+        model.viewSize = original.viewSize
+        model.setFitLocked(false)
+        #expect(model == original)
+    }
+
+    @Test func leavingThePageRestoresActualSizeForTheCurrentDisplay() {
+        var model = viewport(400, 300)
+        model.setMode(.actualSize)
+        model.setFitLocked(true)
+        model.contentSize = PixelSize(width: 1200, height: 600)
+        model.viewSize = ViewSize(width: 300, height: 450)
+        model.deviceScale = 3
+        #expect(model.contentFrame == ViewRect(x: 0, y: 150, width: 300, height: 150))
+        model.setFitLocked(false)
+        #expect(model.mode == .actualSize)
+        #expect(approximately(model.contentFrame.width, 400))
+        #expect(approximately(model.contentFrame.height, 200))
+    }
+
     @Test func fitFillsTheLimitingAxisAndCentresTheOther() {
         let exact = viewport(400, 300)
         #expect(exact.mode == .fit)
