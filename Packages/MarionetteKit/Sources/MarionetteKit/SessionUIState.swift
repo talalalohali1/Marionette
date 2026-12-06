@@ -153,6 +153,8 @@ public struct SessionPreferences: Sendable, Hashable {
     public var naturalScrolling = true
     /// Multiplier for relative pointer movement in trackpad mode, 0.5 (slow) to 2 (fast).
     public var pointerSpeed = 1.0
+    /// Multiplier for continuous scrolling from fingers or a trackpad.
+    public var scrollSpeed = 1.0
     public var clipboardMode: ClipboardMode = .explicit
     /// The side of Display 1 where a trackpad's pointer goes on to Display 2 (and of Display 2 to
     /// Display 3); it comes back across the opposite side.
@@ -170,6 +172,7 @@ public struct SessionPreferences: Sendable, Hashable {
     private static let controlsCollapsedKey = "session.controlsCollapsed"
     private static let naturalScrollingKey = "input.naturalScrolling"
     private static let pointerSpeedKey = "input.pointerSpeed"
+    private static let scrollSpeedKey = "input.scrollSpeed"
     private static let clipboardModeKey = "clipboard.mode"
     private static let accessoryPageKey = "session.accessoryPage"
     private static let zoomModeKey = "session.zoomMode"
@@ -189,10 +192,8 @@ public struct SessionPreferences: Sendable, Hashable {
         isFullScreen = defaults.bool(forKey: Self.fullScreenKey)
         areControlsCollapsed = defaults.bool(forKey: Self.controlsCollapsedKey)
         if defaults.object(forKey: Self.naturalScrollingKey) != nil { naturalScrolling = defaults.bool(forKey: Self.naturalScrollingKey) }
-        if defaults.object(forKey: Self.pointerSpeedKey) != nil {
-            let stored = defaults.double(forKey: Self.pointerSpeedKey)
-            if stored.isFinite { pointerSpeed = min(max(stored, Self.pointerSpeedRange.lowerBound), Self.pointerSpeedRange.upperBound) }
-        }
+        pointerSpeed = Self.speed(in: defaults, forKey: Self.pointerSpeedKey)
+        scrollSpeed = Self.speed(in: defaults, forKey: Self.scrollSpeedKey)
         if let raw = defaults.string(forKey: Self.clipboardModeKey), let mode = ClipboardMode(rawValue: raw) { clipboardMode = mode }
         if let raw = defaults.string(forKey: Self.accessoryPageKey), let page = AccessoryPage(rawValue: raw) { accessoryPage = page }
         switch defaults.string(forKey: Self.zoomModeKey) {
@@ -204,6 +205,11 @@ public struct SessionPreferences: Sendable, Hashable {
         if let raw = defaults.string(forKey: Self.secondaryDisplayEdgeKey), let edge = DisplayEdge(rawValue: raw) { secondaryDisplayEdge = edge }
     }
 
+    private static func speed(in defaults: UserDefaults, forKey key: String) -> Double {
+        guard let value = (defaults.object(forKey: key) as? NSNumber)?.doubleValue, value.isFinite else { return 1 }
+        return min(max(value, pointerSpeedRange.lowerBound), pointerSpeedRange.upperBound)
+    }
+
     public func save(to defaults: UserDefaults) {
         defaults.set(inputMode.rawValue, forKey: Self.inputModeKey)
         defaults.set(inputPanel.rawValue, forKey: Self.inputPanelKey)
@@ -213,6 +219,7 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(areControlsCollapsed, forKey: Self.controlsCollapsedKey)
         defaults.set(naturalScrolling, forKey: Self.naturalScrollingKey)
         defaults.set(pointerSpeed, forKey: Self.pointerSpeedKey)
+        defaults.set(scrollSpeed, forKey: Self.scrollSpeedKey)
         defaults.set(clipboardMode.rawValue, forKey: Self.clipboardModeKey)
         defaults.set(accessoryPage.rawValue, forKey: Self.accessoryPageKey)
         let zoom: String = switch zoomMode {
@@ -229,6 +236,7 @@ public struct SessionPreferences: Sendable, Hashable {
         var configuration = GestureConfiguration()
         configuration.naturalScrolling = naturalScrolling
         configuration.pointerSpeed = pointerSpeed
+        configuration.scrollSpeed = scrollSpeed
         return configuration
     }
 }

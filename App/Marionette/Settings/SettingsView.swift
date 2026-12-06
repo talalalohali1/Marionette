@@ -31,18 +31,8 @@ struct SettingsView: View {
                     .accessibilityIdentifier("default-input-panel")
                     Toggle("Natural Scrolling", isOn: $preferences.naturalScrolling)
                         .accessibilityIdentifier("natural-scrolling")
-                    VStack(alignment: .leading) {
-                        // The slider says its own name; this one is for the eye.
-                        Text("Trackpad Speed").accessibilityHidden(true)
-                        Slider(value: $preferences.pointerSpeed, in: SessionPreferences.pointerSpeedRange, step: 0.25) {
-                            Text("Trackpad Speed")
-                        } minimumValueLabel: {
-                            Image(systemName: "tortoise").accessibilityLabel("Slow")
-                        } maximumValueLabel: {
-                            Image(systemName: "hare").accessibilityLabel("Fast")
-                        }
-                        .accessibilityValue(preferences.pointerSpeed.formatted(.percent))
-                    }
+                    speedSlider("Trackpad Speed", value: $preferences.pointerSpeed, identifier: "trackpad-speed")
+                    speedSlider("Scrolling Speed", value: $preferences.scrollSpeed, identifier: "scrolling-speed")
                     Picker("Secondary Display Position", selection: $preferences.secondaryDisplayEdge) {
                         ForEach(DisplayEdge.allCases, id: \.self) { edge in
                             Text(edge.title).tag(edge)
@@ -87,10 +77,26 @@ struct SettingsView: View {
                 stored.defaultInputPanel = new.defaultInputPanel
                 stored.naturalScrolling = new.naturalScrolling
                 stored.pointerSpeed = new.pointerSpeed
+                stored.scrollSpeed = new.scrollSpeed
                 stored.secondaryDisplayEdge = new.secondaryDisplayEdge
                 stored.clipboardMode = new.clipboardMode
                 stored.save(to: environment.defaults)
             }
+        }
+    }
+
+    private func speedSlider(_ title: LocalizedStringResource, value: Binding<Double>, identifier: String) -> some View {
+        VStack(alignment: .leading) {
+            Text(title).accessibilityHidden(true)
+            Slider(value: value, in: SessionPreferences.pointerSpeedRange, step: 0.25) {
+                Text(title)
+            } minimumValueLabel: {
+                Image(systemName: "tortoise").accessibilityLabel("Slow")
+            } maximumValueLabel: {
+                Image(systemName: "hare").accessibilityLabel("Fast")
+            }
+            .accessibilityIdentifier(identifier)
+            .accessibilityValue(value.wrappedValue.formatted(.percent))
         }
     }
 }

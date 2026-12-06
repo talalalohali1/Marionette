@@ -337,7 +337,20 @@ final class SessionFlowTests: XCTestCase {
         openLibraryMenuItem(app, "Settings")
         let natural = app.switches["natural-scrolling"].waitToExist()
         XCTAssertEqual(natural.value as? String, "1", "natural scrolling is on by default")
-        app.buttons["Automatically"].waitToExist().tap()
+        let pointer = app.sliders["trackpad-speed"].waitToExist()
+        let scrolling = app.sliders["scrolling-speed"].waitToExist()
+        let pointerValue = pointer.value as? String
+        let initialScrollValue = scrolling.value as? String
+        scrolling.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertNotEqual(scrolling.value as? String, initialScrollValue)
+        XCTAssertEqual(pointer.value as? String, pointerValue)
+        let settingsImage = XCTAttachment(screenshot: app.screenshot())
+        settingsImage.name = "Scrolling and pointer settings"
+        settingsImage.lifetime = .keepAlways
+        add(settingsImage)
+        let automatic = app.buttons["Automatically"]
+        if !automatic.isHittable { app.swipeUp() }
+        automatic.waitToExist().tap()
         app.buttons["When You Paste"].waitToExist().tap()
         XCTAssertFalse(app.buttons["SSH Keys"].exists, "SSH keys have their own page")
     }
@@ -658,6 +671,10 @@ final class SessionFlowTests: XCTestCase {
             XCTAssertEqual(app.remoteDisplay.frame, picture)
         }
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “abc”"))
+        let bookImage = XCTAttachment(screenshot: app.screenshot())
+        bookImage.name = "Book layout after typing"
+        bookImage.lifetime = .keepAlways
+        add(bookImage)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         app.buttons["expand-trackpad"].waitToExist().tap()
         app.buttons["show-mac-keyboard"].waitToExist().tap()

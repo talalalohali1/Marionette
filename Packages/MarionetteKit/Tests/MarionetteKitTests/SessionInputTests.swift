@@ -179,12 +179,14 @@ import Testing
         model.disconnect()
     }
 
-    @Test func scrollDirectionAndPointerSpeedComeFromTheSavedSettings() async throws {
+    @Test func scrollDirectionAndBothSpeedsComeFromTheSavedSettings() async throws {
         let fixture = try Fixture()
         var preferences = SessionPreferences()
+        #expect(SessionPreferences(defaults: fixture.defaults).scrollSpeed == 1)
         #expect(preferences.naturalScrolling && preferences.pointerSpeed == 1)
         preferences.naturalScrolling = false
         preferences.pointerSpeed = 9
+        preferences.scrollSpeed = 1.5
         preferences.save(to: fixture.defaults)
         let stored = SessionPreferences(defaults: fixture.defaults)
         #expect(!stored.naturalScrolling)
@@ -196,12 +198,14 @@ import Testing
         let scroll = session.receivedInput.compactMap { event -> ScrollEvent? in
             if case .scroll(let scroll) = event { scroll } else { nil }
         }.first
-        #expect((scroll?.deltaY ?? 0) < 0, "with natural scrolling off the direction is reversed")
+        let sent = try #require(scroll)
+        #expect(abs(sent.deltaY * model.uiState.viewport.scale + 15) < 0.001)
         // Closing the session keeps the input settings it did not change.
         model.setInputMode(.trackpad)
         model.disconnect()
         let after = SessionPreferences(defaults: fixture.defaults)
         #expect(after.inputMode == .trackpad && !after.naturalScrolling && after.pointerSpeed == 2)
+        #expect(after.scrollSpeed == 1.5)
     }
 
     @Test func aPaneLearnedAfterConnectingStillGetsItsFittedDisplay() async throws {

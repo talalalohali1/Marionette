@@ -258,6 +258,7 @@
     "Screen Sharing failed. This password is for a VNC connection and isn’t saved." : {},
     "Screen sharing travels inside an encrypted SSH connection. High Performance mode and audio are turned off." : {},
     "Scroll Lock" : {},
+    "Scrolling Speed" : {},
     "Secondary Display" : {},
     "Secondary Display Position" : {},
     "Send File" : {},
