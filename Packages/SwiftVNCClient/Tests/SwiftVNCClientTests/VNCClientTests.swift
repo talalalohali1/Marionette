@@ -322,6 +322,7 @@ private final class Observed: Sendable {
         let (client, server, observed, _) = start { ScriptedServer(end: $0, extendedClipboard: true) }
         _ = try await client.connect()
         await observed.wait("the first update") { !$0.updates.isEmpty }
+        await waitUntil("the client has answered the clipboard capabilities") { server.recorded.withLock { $0.clientClipboardCaps != nil } }
         let caps = try #require(server.recorded.withLock { $0.clientClipboardCaps })
         #expect(caps & ExtendedClipboard.text != 0)
         for action in [ExtendedClipboard.request, ExtendedClipboard.peek, ExtendedClipboard.notify, ExtendedClipboard.provide] {

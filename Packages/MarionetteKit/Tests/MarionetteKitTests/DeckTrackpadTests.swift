@@ -463,6 +463,9 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
     @Test func theFingerThatGrowsTheTrackpadGoesOnMovingThePointerInEvenSteps() async throws {
         let fixture = try Fixture()
         let (model, layout) = try await keyboardUp(fixture)
+        // Leave room for the accelerated stroke to cross the keys before reaching a display edge.
+        let desktop = model.uiState.viewport.contentFrame
+        model.pointerMoved(to: ViewPoint(x: desktop.midX, y: desktop.maxY - 1))
         let band = layout.trackpadRegions[1]
         var time = 1.0
         var point = ViewPoint(x: band.midX, y: band.maxY - 4)
